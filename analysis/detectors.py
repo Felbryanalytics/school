@@ -12,16 +12,22 @@ rosters, withdrawal extracts, the gradebook, attendance logs, LMS (Canvas)
 engagement exports (2026-09-26 batch); five more added in the 2026-10-01
 batch -- absenteeism hotspots, academic performance (course pass/fail by
 grade), midterm-withdrawal flags, GPA-by-cohort trend data, and the
-PN-AAS-BSN ladder-progression extract; and three more added in the
+PN-AAS-BSN ladder-progression extract; three more added in the
 2026-10-11 batch -- faculty:student ratio, full-time vs. part-time
-credit-load data, and a class-enrollment-based retention-by-program extract.
+credit-load data, and a class-enrollment-based retention-by-program extract;
+and four more added in the 2026-10-27 batch -- enrollment composition by
+age band, by ethnicity, and by gender (all class-enrollment-based, same
+population source as the 2026-10-11 trio), and a comprehensive HS-Diploma-
+vs-GED entry-education extract.
 Several of the newer types have column sets that are a strict subset or
 near-subset of an older type's (e.g. "withdrawals before midterm" is a
 4-column slice of what's already in gradebook/academic performance, the
-ladder-rate extract is a 6-column slice of withdrawal, and the three
+ladder-rate extract is a 6-column slice of withdrawal, the three
 2026-10-11 types all share "Student ID Number, Class Name, Class Start
-Date" with each other and with academic performance / gpa trend). Each such
-pair gets an explicit `required_any_of` / `exclude_any_of` gate below so the
+Date" with each other and with academic performance / gpa trend, and the
+2026-10-27 age/ethnicity extracts are retention_by_program's exact shape
+plus one demographic column instead of a Class End Date). Each such pair
+gets an explicit `required_any_of` / `exclude_any_of` gate below so the
 column(s) that are actually unique to one side of the pair decide it, rather
 than relying on raw overlap counts.
 """
@@ -44,6 +50,11 @@ SIGNATURES = {
         "required_any_of": [
             {"student first name", "student last name", "campus", "method of delivery", "enroll type"}
         ],
+        # Must NOT look like the HS-Diploma-vs-GED extract (2026-10-27) --
+        # that file shares every one of this core's 5 columns plus Student
+        # First/Last Name (satisfying the required_any_of above too), so
+        # without this gate the two would tie exactly on a real upload.
+        "exclude_any_of": [{"student highest level of education"}],
         "core": {"student id number", "enrolled semester", "program", "registration status", "start date"},
     },
     "withdrawal": {
@@ -131,7 +142,48 @@ SIGNATURES = {
                             # start date/program with this one but carries
                             # course number/title/credit instead of a class
                             # end date.
-                            {"course number", "course title", "credit"}],
+                            {"course number", "course title", "credit"},
+                            # Must NOT look like the 2026-10-27 demographic
+                            # composition extracts (age/ethnicity/gender) --
+                            # those share student id/class name/class start
+                            # date/program with this one (missing only Class
+                            # End Date) but each carries exactly one of these
+                            # three single-column demographic fields instead.
+                            # Each is its own single-column group so just ONE
+                            # of them present is enough to disqualify -- a
+                            # demographic file only ever carries one.
+                            {"student date of birth"},
+                            {"student race/ethnicity"},
+                            {"student gender"}],
+    },
+    "enrollment_by_age": {
+        "core": {"student id number", "student date of birth", "program", "enrolled semester",
+                 "registration status", "class name", "class start date"},
+        # "Student Date of Birth" is the one column unique to this type --
+        # no other extract in the system carries a birth date.
+        "required_any_of": [{"student date of birth"}],
+    },
+    "enrollment_by_ethnicity": {
+        "core": {"student id number", "student race/ethnicity", "program", "enrolled semester",
+                 "registration status", "class name", "class start date"},
+        "required_any_of": [{"student race/ethnicity"}],
+    },
+    "enrollment_by_gender": {
+        # This export's own column headers repeat "Program" and "Class Name"
+        # (an Orbund report-builder artifact) in place of what the age/
+        # ethnicity siblings carry as Enrolled Semester/Registration Status/
+        # Class Start Date -- pandas renames the repeats "Program.1" etc. on
+        # read, so only the FIRST occurrence of each matches here. The core
+        # set below is deliberately just the 4 columns that actually survive
+        # that renaming across every real file seen.
+        "core": {"student id number", "student gender", "program", "class name"},
+        "required_any_of": [{"student gender"}],
+    },
+    "hs_diploma_vs_ged": {
+        "core": {"student id number", "student first name", "student last name",
+                 "student highest level of education", "program", "enrolled semester",
+                 "registration status", "start date"},
+        "required_any_of": [{"student highest level of education"}],
     },
 }
 
@@ -149,6 +201,10 @@ TYPE_LABELS = {
     "faculty_ratio": "Faculty : student ratio (class/section-level)",
     "full_time_part_time": "Full-time vs. part-time credit-load data",
     "retention_by_program": "Retention rate by program (class-enrollment-based)",
+    "enrollment_by_age": "Enrollment composition by age band",
+    "enrollment_by_ethnicity": "Enrollment composition by ethnicity",
+    "enrollment_by_gender": "Enrollment composition by gender",
+    "hs_diploma_vs_ged": "HS Diploma vs. GED entry data",
 }
 
 # What each type feeds, shown to staff after a confident detection so they
@@ -167,6 +223,10 @@ TYPE_FEEDS = {
     "faculty_ratio": "the Faculty : Student Ratio stat tile (Faculty & Operations page).",
     "full_time_part_time": "the credit-hour-based Full-Time vs. Part-Time retention gap (Demographics & Equity page) -- this is now the authoritative source for that comparison, in place of the self-reported Enroll Type field.",
     "retention_by_program": "the Retention Rate by Program chart (Retention page) -- this is now the authoritative source for that chart, in place of the registration-roster-based estimate.",
+    "enrollment_by_age": "the Enrollment Composition by Age Band chart (Demographics & Equity page).",
+    "enrollment_by_ethnicity": "the Enrollment Composition by Ethnicity chart (Demographics & Equity page).",
+    "enrollment_by_gender": "the Enrollment Composition by Gender chart (Demographics & Equity page).",
+    "hs_diploma_vs_ged": "the HS Diploma vs. GED Entry retention gap (Demographics & Equity page).",
 }
 
 CONFIDENT_THRESHOLD = 0.7   # fraction of "core" columns that must be present
@@ -228,9 +288,11 @@ def detect_columns(columns) -> DetectionResult:
                 "(enrollment, withdrawal, gradebook, attendance, LMS engagement, "
                 "absenteeism hotspots, academic performance, withdrawals before "
                 "midterm, GPA trend by cohort, ladder progression, faculty:student "
-                "ratio, full-time vs. part-time credit load, or retention by "
-                "program). Please double-check the file before uploading, or tell "
-                "us which type it is using the dropdown above."
+                "ratio, full-time vs. part-time credit load, retention by "
+                "program, enrollment by age band, enrollment by ethnicity, "
+                "enrollment by gender, or HS diploma vs. GED entry). Please "
+                "double-check the file before uploading, or tell us which type "
+                "it is using the dropdown above."
             ),
         )
 

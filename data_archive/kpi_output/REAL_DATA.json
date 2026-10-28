@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-10-11 20:34 UTC",
+  "generated_at": "2026-10-27 15:55 UTC",
   "term_order": [
     "Fall 2024",
     "Spring 2025",
@@ -44,37 +44,37 @@
   },
   "enrollment_by_program_term": {
     "Fall 2024": {
-      "ADN (1+1)": 42,
+      "AAS (1+1)": 42,
       "PN": 24,
       "BSN": 2
     },
     "Spring 2025": {
-      "ADN (1+1)": 74,
+      "AAS (1+1)": 74,
       "PN": 53,
       "BSN": 5,
       "RN-to-BSN": 3
     },
     "Summer 2025": {
       "PN": 92,
-      "ADN (1+1)": 57,
+      "AAS (1+1)": 57,
       "BSN": 4,
       "RN-to-BSN": 3
     },
     "Fall 2025": {
       "PN": 141,
-      "ADN (1+1)": 57,
+      "AAS (1+1)": 57,
       "BSN": 7,
       "RN-to-BSN": 3
     },
     "Spring 2026": {
       "PN": 129,
-      "ADN (1+1)": 43,
+      "AAS (1+1)": 43,
       "BSN": 7,
       "RN-to-BSN": 3
     },
     "Summer 2026": {
       "PN": 136,
-      "ADN (1+1)": 34,
+      "AAS (1+1)": 34,
       "BSN": 10
     }
   },
@@ -131,7 +131,7 @@
     {
       "from": "Fall 2024",
       "to": "Spring 2025",
-      "program": "ADN (1+1)",
+      "program": "AAS (1+1)",
       "denominator": 107,
       "retained": 78,
       "rate": 0.729
@@ -147,7 +147,7 @@
     {
       "from": "Spring 2025",
       "to": "Summer 2025",
-      "program": "ADN (1+1)",
+      "program": "AAS (1+1)",
       "denominator": 115,
       "retained": 84,
       "rate": 0.7304
@@ -163,7 +163,7 @@
     {
       "from": "Summer 2025",
       "to": "Fall 2025",
-      "program": "ADN (1+1)",
+      "program": "AAS (1+1)",
       "denominator": 92,
       "retained": 81,
       "rate": 0.8804
@@ -179,7 +179,7 @@
     {
       "from": "Fall 2025",
       "to": "Spring 2026",
-      "program": "ADN (1+1)",
+      "program": "AAS (1+1)",
       "denominator": 92,
       "retained": 68,
       "rate": 0.7391
@@ -195,7 +195,7 @@
     {
       "from": "Spring 2026",
       "to": "Summer 2026",
-      "program": "ADN (1+1)",
+      "program": "AAS (1+1)",
       "denominator": 73,
       "retained": 45,
       "rate": 0.6164
@@ -4065,6 +4065,143 @@
       "roster_coverage": 0.9474
     }
   },
+  "enrollment_by_age_band_term": {
+    "Fall 2024": {
+      "40+": 48,
+      "30-34": 39,
+      "20-24": 34,
+      "35-39": 32,
+      "25-29": 27,
+      "Under 20": 7
+    },
+    "Fall 2025": {
+      "30-34": 54,
+      "20-24": 51,
+      "40+": 45,
+      "25-29": 44,
+      "35-39": 42,
+      "Under 20": 4
+    },
+    "Spring 2025": {
+      "20-24": 48,
+      "30-34": 46,
+      "40+": 46,
+      "35-39": 36,
+      "25-29": 28,
+      "Under 20": 5
+    },
+    "Spring 2026": {
+      "20-24": 49,
+      "30-34": 43,
+      "25-29": 42,
+      "40+": 41,
+      "35-39": 31,
+      "Under 20": 4
+    },
+    "Summer 2025": {
+      "20-24": 51,
+      "30-34": 49,
+      "40+": 38,
+      "35-39": 35,
+      "25-29": 30,
+      "Under 20": 3
+    },
+    "Summer 2026": {
+      "40+": 42,
+      "25-29": 40,
+      "20-24": 40,
+      "30-34": 39,
+      "35-39": 26,
+      "Under 20": 3
+    }
+  },
+  "enrollment_by_ethnicity_term": {
+    "Fall 2024": {
+      "Black or African American": 158,
+      "Asian": 17,
+      "Hispanic": 5,
+      "White": 5,
+      "Haitian": 2
+    },
+    "Fall 2025": {
+      "Black or African American": 202,
+      "Asian": 27,
+      "White": 6,
+      "Haitian": 2,
+      "American Indian  Alaska Native": 1,
+      "Hispanic": 1,
+      "Unknown": 1
+    },
+    "Spring 2025": {
+      "Black or African American": 177,
+      "Asian": 18,
+      "White": 6,
+      "American Indian  Alaska Native": 3,
+      "Hispanic": 3,
+      "Haitian": 2
+    },
+    "Spring 2026": {
+      "Black or African American": 177,
+      "Asian": 26,
+      "White": 5,
+      "American Indian  Alaska Native": 1,
+      "Haitian": 1
+    },
+    "Summer 2025": {
+      "Black or African American": 176,
+      "Asian": 20,
+      "White": 5,
+      "American Indian  Alaska Native": 3,
+      "Haitian": 1,
+      "Hispanic": 1
+    },
+    "Summer 2026": {
+      "Black or African American": 154,
+      "Asian": 30,
+      "American Indian  Alaska Native": 2,
+      "White": 2,
+      "Hispanic": 1,
+      "Haitian": 1
+    }
+  },
+  "enrollment_by_gender_term": {
+    "Fall 2024": {
+      "Female": 162,
+      "Male": 25
+    },
+    "Fall 2025": {
+      "Female": 205,
+      "Male": 35
+    },
+    "Spring 2025": {
+      "Female": 184,
+      "Male": 25
+    },
+    "Spring 2026": {
+      "Female": 178,
+      "Male": 32
+    },
+    "Summer 2025": {
+      "Female": 176,
+      "Male": 30
+    },
+    "Summer 2026": {
+      "Female": 160,
+      "Male": 30
+    }
+  },
+  "retention_by_hs_education": {
+    "GED": {
+      "denominator": 29,
+      "retained": 20,
+      "rate": 0.6897
+    },
+    "High School Diploma": {
+      "denominator": 558,
+      "retained": 437,
+      "rate": 0.7832
+    }
+  },
   "_archive_summary": {
     "enrollment_files": 6,
     "withdrawal_files": 6,
@@ -4080,6 +4217,10 @@
     "faculty_ratio_files": 6,
     "full_time_part_time_files": 6,
     "retention_by_program_files": 6,
+    "enrollment_by_age_files": 6,
+    "enrollment_by_ethnicity_files": 6,
+    "enrollment_by_gender_files": 6,
+    "hs_diploma_vs_ged_files": 1,
     "roster_rows": 808,
     "roster_unique_students": 763
   }

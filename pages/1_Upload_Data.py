@@ -27,13 +27,18 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 
 from detectors import detect_file, TYPE_LABELS, TYPE_FEEDS  # noqa: E402
 from git_sync import pull_latest, commit_and_push, sync_configured, GitSyncError  # noqa: E402
-from auth import require_login, inject_branding, sidebar_signout  # noqa: E402
+from auth import require_login, inject_branding, render_sidebar, sidebar_signout  # noqa: E402
+from duplicate_check import (  # noqa: E402
+    find_duplicate_rows, add_pending_flag, pending_flags, resolve_flag, resolve_all_flags,
+    PENDING_FLAGS_PATH,
+)
 
 NOT_SURE = "__not_sure__"
 
 st.set_page_config(page_title="Upload Data -- Felbry KPI System", page_icon="📤", layout="wide")
 require_login()
 inject_branding("Upload Data")
+render_sidebar(active_analytics="upload")
 sidebar_signout()
 st.title("📤 Upload Data")
 
@@ -52,12 +57,40 @@ else:
         icon="🚫",
     )
 
+flags = pending_flags()
+if flags:
+    st.error(
+        f"⛔ **Run Analysis is disabled** -- {len(flags)} uploaded file(s) are flagged "
+        f"as containing data that was already in the archive and haven't been reviewed "
+        f"yet. Review each one below, then mark it reviewed to re-enable Run Analysis.",
+        icon="⛔",
+    )
+    with st.container(border=True):
+        st.markdown("**Flagged duplicate uploads, pending review**")
+        for i, flag in enumerate(flags):
+            fcols = st.columns([5, 1])
+            fcols[0].write(
+                f"**{flag['filename']}** ({TYPE_LABELS.get(flag['data_type'], flag['data_type'])}) -- "
+                f"{flag['duplicate_rows']} of {flag['total_rows']} rows "
+                f"({flag['duplicate_share']:.0%}) matched data already in the archive. "
+                f"Flagged {flag['flagged_at']}."
+            )
+            if fcols[1].button("Mark reviewed", key=f"resolve_flag_{i}"):
+                resolve_flag(i)
+                st.rerun()
+        if len(flags) > 1 and st.button("Mark all reviewed"):
+            resolve_all_flags()
+            st.rerun()
+    st.divider()
+
 st.markdown(
     "Upload one or more export files below (enrollment, withdrawal, gradebook, "
     "attendance, LMS engagement, absenteeism hotspots, academic performance, "
     "withdrawals before midterm, GPA trend, or ladder rate -- CSV or Excel). "
     "The system will guess what each one is; please double-check its guess "
-    "before saving."
+    "before saving. Any file whose content substantially overlaps data already "
+    "in the archive is flagged automatically after saving, and Run Analysis "
+    "stays disabled until that flag is reviewed above."
 )
 
 uploaded_files = st.file_uploader(
@@ -139,13 +172,30 @@ if uploaded_files:
                 with st.expander("Preview first 5 rows"):
                     st.dataframe(df.head(5), use_container_width=True)
 
-            to_save.append((uf.name, file_bytes, chosen_type))
+            # Duplicate-content check against everything already archived
+            # under the confirmed type (Task #10) -- an exact-value row
+            # match, not just a shared key column, so a legitimate
+            # correction isn't mistaken for a re-upload.
+            dup_result = find_duplicate_rows(file_bytes, uf.name, chosen_type)
+            if dup_result.is_flagged:
+                st.warning(
+                    f"⚠️ {dup_result.duplicate_rows} of {dup_result.total_rows} rows "
+                    f"({dup_result.duplicate_share:.0%}) in this file exactly match data "
+                    f"already in the **{TYPE_LABELS[chosen_type]}** archive. It will still "
+                    f"be saved (and duplicate rows won't be double-counted when Run "
+                    f"Analysis runs), but it will be flagged for review and **Run Analysis "
+                    f"will stay disabled** until that review is marked done above.",
+                    icon="⚠️",
+                )
+
+            to_save.append((uf.name, file_bytes, chosen_type, dup_result))
 
     st.divider()
     if st.button("💾 Save to archive", type="primary", disabled=not sync_configured()):
         saved_paths = []
+        newly_flagged = []
         timestamp = time.strftime("%Y%m%d-%H%M%S")
-        for name, file_bytes, chosen_type in to_save:
+        for name, file_bytes, chosen_type, dup_result in to_save:
             safe_name = f"{timestamp}__{name}"
             dest_dir = os.path.join("data_archive", chosen_type)
             os.makedirs(dest_dir, exist_ok=True)
@@ -153,6 +203,12 @@ if uploaded_files:
             with open(dest_path, "wb") as f:
                 f.write(file_bytes)
             saved_paths.append(dest_path)
+            if dup_result.is_flagged:
+                add_pending_flag(name, chosen_type, dup_result)
+                newly_flagged.append(name)
+
+        if newly_flagged:
+            saved_paths.append(PENDING_FLAGS_PATH)
 
         try:
             names = ", ".join(os.path.basename(p) for p in saved_paths)
@@ -166,7 +222,15 @@ if uploaded_files:
                 f"include them in the KPIs.",
                 icon="✅",
             )
-            st.balloons()
+            if newly_flagged:
+                st.warning(
+                    f"⚠️ {len(newly_flagged)} of those file(s) were flagged as duplicate "
+                    f"data ({', '.join(newly_flagged)}). Run Analysis is disabled until "
+                    f"those flags are reviewed (scroll up, or reload this page).",
+                    icon="⚠️",
+                )
+            else:
+                st.balloons()
         except GitSyncError as e:
             st.error(
                 f"The file(s) were saved on this server but could NOT be "

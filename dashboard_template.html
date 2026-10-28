@@ -153,6 +153,30 @@
   }
   .nav-icon { width:18px; text-align:center; font-size:14px; flex:0 0 auto; }
 
+  /* Analytics collapsible group -- plain <details>/<summary> (no JS needed
+     for the expand/collapse itself), styled to match .nav-group-label with
+     an added chevron that rotates open. Its 3 links (About Tool, Upload
+     Data, Run Analysis) are real Streamlit pages outside this embedded
+     iframe, so they open in a new tab (target="_blank") rather than trying
+     to navigate the current one -- Streamlit's components.html() iframe is
+     sandboxed WITHOUT allow-top-navigation, so target="_top"/"_self" links
+     and window.top.location are silently blocked by the browser; a new tab
+     is the one navigation path this sandbox does allow (allow-popups).
+     These links only resolve when this template is embedded inside the
+     Streamlit app (via render_dashboard.py) -- in the standalone claude.ai
+     Artifact build there is no Streamlit backend behind them, same caveat
+     as the rest of this file's Streamlit-only features. */
+  details.nav-group { margin:0; }
+  summary.nav-group-label {
+    cursor:pointer; display:flex; align-items:center; justify-content:space-between;
+    list-style:none;
+  }
+  summary.nav-group-label::-webkit-details-marker { display:none; }
+  summary.nav-group-label::marker { content:""; }
+  .nav-group-chevron { transition: transform .15s ease; font-size:9px; }
+  details.nav-group[open] .nav-group-chevron { transform: rotate(90deg); }
+  details.nav-group .nav-item { text-decoration:none; }
+
   .sidebar-foot {
     margin-top: 22px; padding-top:14px; border-top:1px solid var(--border);
     font-size:11px; color:var(--text-muted); padding-left:10px; line-height:1.6;
@@ -209,7 +233,7 @@
   .section-note { font-size:12px; color:var(--text-muted); margin: -6px 0 14px; max-width: 780px; line-height:1.5; }
 
   /* ============ Grid & cards ============ */
-  .grid { display:grid; gap:14px; }
+  .grid { display:grid; gap:14px; align-items:stretch; }
   .grid-6 { grid-template-columns: repeat(6, 1fr); }
   .grid-4 { grid-template-columns: repeat(4, 1fr); }
   .grid-3 { grid-template-columns: repeat(3, 1fr); }
@@ -223,6 +247,8 @@
     border-radius: var(--radius);
     padding: 16px 16px 14px;
     box-shadow: var(--shadow);
+    box-sizing: border-box;
+    height: 100%;
   }
   .card-head { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; margin-bottom:10px; }
   .card-title { font-size:12.5px; font-weight:700; color:var(--text-primary); }
@@ -240,7 +266,16 @@
   .table-view.on + .chart-wrap { display:none; }
 
   /* ============ Stat tiles ============ */
-  .stat-tile { display:flex; flex-direction:column; gap:6px; }
+  /* min-height is set to the tallest realistic stat tile's natural content
+     height (the only tile anywhere in this dashboard that combines a trend
+     delta, a sub-label, AND a sparkline -- NCLEX First-Time Pass Rate).
+     CSS Grid's align-items:stretch only equalizes heights WITHIN one grid
+     row/track, not across rows -- so once a 6-wide stat-tile strip wraps to
+     3 or 1 columns on a narrower screen, a row containing that tile and a
+     row without it would otherwise end up two different heights. Giving
+     every stat tile the same floor makes them uniform everywhere,
+     regardless of viewport width or which row/column a given tile lands in. */
+  .stat-tile { display:flex; flex-direction:column; gap:6px; min-height:192px; }
   .stat-label { font-size:11.5px; color: var(--text-muted); font-weight:600; text-transform:uppercase; letter-spacing:.03em; }
   .stat-value { font-size: 26px; font-weight:700; line-height:1.1; font-variant-numeric: proportional-nums; }
   .stat-delta { font-size:12px; font-weight:600; display:flex; align-items:center; gap:4px; }
@@ -423,6 +458,16 @@
       <li class="nav-item" data-page="equity"><span class="nav-icon">&#9878;</span>Demographics &amp; Equity</li>
       <li class="nav-item" data-page="documentation"><span class="nav-icon">&#128203;</span>Documentation</li>
     </ul>
+
+    <details class="nav-group" id="analyticsGroup">
+      <summary class="nav-group-label">Analytics<span class="nav-group-chevron">&#9656;</span></summary>
+      <ul class="pages">
+        <li class="nav-item"><a href="About_Tool" target="_blank" rel="noopener" style="display:flex;align-items:center;gap:10px;color:inherit;width:100%;"><span class="nav-icon">&#8505;</span>About Tool<span style="margin-left:auto;font-size:10px;opacity:.6;">&#8599;</span></a></li>
+        <li class="nav-item"><a href="Upload_Data" target="_blank" rel="noopener" style="display:flex;align-items:center;gap:10px;color:inherit;width:100%;"><span class="nav-icon">&#128228;</span>Upload Data<span style="margin-left:auto;font-size:10px;opacity:.6;">&#8599;</span></a></li>
+        <li class="nav-item"><a href="Run_Analysis" target="_blank" rel="noopener" style="display:flex;align-items:center;gap:10px;color:inherit;width:100%;"><span class="nav-icon">&#128260;</span>Run Analysis<span style="margin-left:auto;font-size:10px;opacity:.6;">&#8599;</span></a></li>
+      </ul>
+    </details>
+
     <div class="sidebar-foot" id="sidebarFoot">
       Prototype v0.2 &middot; data last analyzed: &hellip;<br>
       &#9679; green = real data &nbsp; &#9679; amber = pending/demo
@@ -460,7 +505,7 @@
 /* =========================================================================
    STATE & FILTERS
 ========================================================================= */
-const PROGRAMS  = ['All Programs','BSN','ADN','PN'];
+const PROGRAMS  = ['All Programs','BSN','AAS','PN'];
 const TERMS     = ['Fall 2026','Summer 2026','Spring 2026','Fall 2025','Summer 2025','Spring 2025','Fall 2024'];
 const CAMPUSES  = ['All Campuses','Main Campus','North Campus','Online'];
 const DELIVERY  = ['All Modes','On-Ground','Online','Hybrid'];
@@ -481,7 +526,7 @@ const state = { program: 'All Programs', term: 'Fall 2026', campus: 'All Campuse
    this file is opened directly, outside the Streamlit app.
 ========================================================================= */
 const REAL_DATA = {
-  "generated_at": "2026-10-11 20:34 UTC",
+  "generated_at": "2026-10-27 15:55 UTC",
   "term_order": [
     "Fall 2024",
     "Spring 2025",
@@ -526,37 +571,37 @@ const REAL_DATA = {
   },
   "enrollment_by_program_term": {
     "Fall 2024": {
-      "ADN (1+1)": 42,
+      "AAS (1+1)": 42,
       "PN": 24,
       "BSN": 2
     },
     "Spring 2025": {
-      "ADN (1+1)": 74,
+      "AAS (1+1)": 74,
       "PN": 53,
       "BSN": 5,
       "RN-to-BSN": 3
     },
     "Summer 2025": {
       "PN": 92,
-      "ADN (1+1)": 57,
+      "AAS (1+1)": 57,
       "BSN": 4,
       "RN-to-BSN": 3
     },
     "Fall 2025": {
       "PN": 141,
-      "ADN (1+1)": 57,
+      "AAS (1+1)": 57,
       "BSN": 7,
       "RN-to-BSN": 3
     },
     "Spring 2026": {
       "PN": 129,
-      "ADN (1+1)": 43,
+      "AAS (1+1)": 43,
       "BSN": 7,
       "RN-to-BSN": 3
     },
     "Summer 2026": {
       "PN": 136,
-      "ADN (1+1)": 34,
+      "AAS (1+1)": 34,
       "BSN": 10
     }
   },
@@ -613,7 +658,7 @@ const REAL_DATA = {
     {
       "from": "Fall 2024",
       "to": "Spring 2025",
-      "program": "ADN (1+1)",
+      "program": "AAS (1+1)",
       "denominator": 107,
       "retained": 78,
       "rate": 0.729
@@ -629,7 +674,7 @@ const REAL_DATA = {
     {
       "from": "Spring 2025",
       "to": "Summer 2025",
-      "program": "ADN (1+1)",
+      "program": "AAS (1+1)",
       "denominator": 115,
       "retained": 84,
       "rate": 0.7304
@@ -645,7 +690,7 @@ const REAL_DATA = {
     {
       "from": "Summer 2025",
       "to": "Fall 2025",
-      "program": "ADN (1+1)",
+      "program": "AAS (1+1)",
       "denominator": 92,
       "retained": 81,
       "rate": 0.8804
@@ -661,7 +706,7 @@ const REAL_DATA = {
     {
       "from": "Fall 2025",
       "to": "Spring 2026",
-      "program": "ADN (1+1)",
+      "program": "AAS (1+1)",
       "denominator": 92,
       "retained": 68,
       "rate": 0.7391
@@ -677,7 +722,7 @@ const REAL_DATA = {
     {
       "from": "Spring 2026",
       "to": "Summer 2026",
-      "program": "ADN (1+1)",
+      "program": "AAS (1+1)",
       "denominator": 73,
       "retained": 45,
       "rate": 0.6164
@@ -4547,6 +4592,143 @@ const REAL_DATA = {
       "roster_coverage": 0.9474
     }
   },
+  "enrollment_by_age_band_term": {
+    "Fall 2024": {
+      "40+": 48,
+      "30-34": 39,
+      "20-24": 34,
+      "35-39": 32,
+      "25-29": 27,
+      "Under 20": 7
+    },
+    "Fall 2025": {
+      "30-34": 54,
+      "20-24": 51,
+      "40+": 45,
+      "25-29": 44,
+      "35-39": 42,
+      "Under 20": 4
+    },
+    "Spring 2025": {
+      "20-24": 48,
+      "30-34": 46,
+      "40+": 46,
+      "35-39": 36,
+      "25-29": 28,
+      "Under 20": 5
+    },
+    "Spring 2026": {
+      "20-24": 49,
+      "30-34": 43,
+      "25-29": 42,
+      "40+": 41,
+      "35-39": 31,
+      "Under 20": 4
+    },
+    "Summer 2025": {
+      "20-24": 51,
+      "30-34": 49,
+      "40+": 38,
+      "35-39": 35,
+      "25-29": 30,
+      "Under 20": 3
+    },
+    "Summer 2026": {
+      "40+": 42,
+      "25-29": 40,
+      "20-24": 40,
+      "30-34": 39,
+      "35-39": 26,
+      "Under 20": 3
+    }
+  },
+  "enrollment_by_ethnicity_term": {
+    "Fall 2024": {
+      "Black or African American": 158,
+      "Asian": 17,
+      "Hispanic": 5,
+      "White": 5,
+      "Haitian": 2
+    },
+    "Fall 2025": {
+      "Black or African American": 202,
+      "Asian": 27,
+      "White": 6,
+      "Haitian": 2,
+      "American Indian  Alaska Native": 1,
+      "Hispanic": 1,
+      "Unknown": 1
+    },
+    "Spring 2025": {
+      "Black or African American": 177,
+      "Asian": 18,
+      "White": 6,
+      "American Indian  Alaska Native": 3,
+      "Hispanic": 3,
+      "Haitian": 2
+    },
+    "Spring 2026": {
+      "Black or African American": 177,
+      "Asian": 26,
+      "White": 5,
+      "American Indian  Alaska Native": 1,
+      "Haitian": 1
+    },
+    "Summer 2025": {
+      "Black or African American": 176,
+      "Asian": 20,
+      "White": 5,
+      "American Indian  Alaska Native": 3,
+      "Haitian": 1,
+      "Hispanic": 1
+    },
+    "Summer 2026": {
+      "Black or African American": 154,
+      "Asian": 30,
+      "American Indian  Alaska Native": 2,
+      "White": 2,
+      "Hispanic": 1,
+      "Haitian": 1
+    }
+  },
+  "enrollment_by_gender_term": {
+    "Fall 2024": {
+      "Female": 162,
+      "Male": 25
+    },
+    "Fall 2025": {
+      "Female": 205,
+      "Male": 35
+    },
+    "Spring 2025": {
+      "Female": 184,
+      "Male": 25
+    },
+    "Spring 2026": {
+      "Female": 178,
+      "Male": 32
+    },
+    "Summer 2025": {
+      "Female": 176,
+      "Male": 30
+    },
+    "Summer 2026": {
+      "Female": 160,
+      "Male": 30
+    }
+  },
+  "retention_by_hs_education": {
+    "GED": {
+      "denominator": 29,
+      "retained": 20,
+      "rate": 0.6897
+    },
+    "High School Diploma": {
+      "denominator": 558,
+      "retained": 437,
+      "rate": 0.7832
+    }
+  },
   "_archive_summary": {
     "enrollment_files": 6,
     "withdrawal_files": 6,
@@ -4562,22 +4744,26 @@ const REAL_DATA = {
     "faculty_ratio_files": 6,
     "full_time_part_time_files": 6,
     "retention_by_program_files": 6,
+    "enrollment_by_age_files": 6,
+    "enrollment_by_ethnicity_files": 6,
+    "enrollment_by_gender_files": 6,
+    "hs_diploma_vs_ged_files": 1,
     "roster_rows": 808,
     "roster_unique_students": 763
   }
 };
 
 // Dashboard program filter -> REAL_DATA program_short key(s).
-// "ADN" on this dashboard sums BOTH ADN program_short buckets present in the
-// uploaded data: "ADN (1+1)" (Associate of Applied Science in Nursing One +
-// One) and plain "ADN" (Associate of Applied Science in Nursing / Registered
-// Nursing). Before the 2026-10-11 batch, only "ADN (1+1)" was mapped here,
+// "AAS" on this dashboard sums BOTH AAS program_short buckets present in the
+// uploaded data: "AAS (1+1)" (Associate of Applied Science in Nursing One +
+// One) and plain "AAS" (Associate of Applied Science in Nursing / Registered
+// Nursing). Before the 2026-10-11 batch, only "AAS (1+1)" was mapped here,
 // which silently left ~45 "Associate of Applied Science in Nursing" roster
-// rows (no "One + One") out of every ADN-filtered real number -- fixed now.
+// rows (no "One + One") out of every AAS-filtered real number -- fixed now.
 // "RN to BSN Completion Program" is grouped into "BSN" here (both are
 // bachelor's-level pathways) since it is a very small, separate cohort
 // (typically 3 students/term) with no dashboard filter option of its own.
-const REAL_PROGRAM_MAP = { 'BSN': ['BSN','RN-to-BSN'], 'ADN': ['ADN (1+1)','ADN'], 'PN': ['PN'] };
+const REAL_PROGRAM_MAP = { 'BSN': ['BSN','RN-to-BSN'], 'AAS': ['AAS (1+1)','AAS'], 'PN': ['PN'] };
 function realProgramKeys(){
   if (state.program === 'All Programs') return null; // null = sum every key present
   return REAL_PROGRAM_MAP[state.program] || [state.program];
@@ -4647,7 +4833,7 @@ function realFacultyRatio(term){
 function realSeriesEnrollmentByProgram(){
   const terms = REAL_DATA.term_order;
   const bsn = terms.map(t=>sumRealProgramValue(REAL_DATA.enrollment_by_program_term[t], REAL_PROGRAM_MAP.BSN));
-  const adn = terms.map(t=>sumRealProgramValue(REAL_DATA.enrollment_by_program_term[t], REAL_PROGRAM_MAP.ADN));
+  const adn = terms.map(t=>sumRealProgramValue(REAL_DATA.enrollment_by_program_term[t], REAL_PROGRAM_MAP.AAS));
   const pn  = terms.map(t=>sumRealProgramValue(REAL_DATA.enrollment_by_program_term[t], REAL_PROGRAM_MAP.PN));
   return { terms, bsn, adn, pn };
 }
@@ -4843,7 +5029,7 @@ function pageOverview(){
   const rRet = realRetention(state.term);
   const rWd = realWithdrawal(state.term);
   const rAtt = realAttendance(state.term);
-  const nclex = metric('nclex', {base:.87, spread:.03, programAdj:{PN:.05,ADN:-.02}});
+  const nclex = metric('nclex', {base:.87, spread:.03, programAdj:{PN:.05,AAS:-.02}});
   const holds = Math.round(metric('holds', {base:.55, spread:.08, min:.1,max:1})*140);
 
   const enrollSub = rEnroll.isFallback ? realTermNote(state.term) : `Active headcount, ${rEnroll.resolvedTerm}`;
@@ -4864,7 +5050,7 @@ function pageOverview(){
   <div class="section-title">Trends</div>
   <div class="grid grid-2">
     ${chartCard({id:'ovEnrollTrend', title:'Enrollment by Program', sub:'Headcount, all 6 uploaded terms', height:'chart-wrap tall',
-      tableHeaders:['Term','BSN','ADN','PN'], tableRows: realTrendTable(), status:'real'})}
+      tableHeaders:['Term','BSN','AAS','PN'], tableRows: realTrendTable(), status:'real'})}
     ${chartCard({id:'ovRetTrend', title:'Retention vs. Withdrawal Rate', sub:'School-wide, all 6 uploaded terms', height:'chart-wrap tall',
       tableHeaders:['Term','Retention','Withdrawal'], tableRows: realRetWdTable(), status:'real'})}
   </div>
@@ -4890,7 +5076,7 @@ function pageOverview(){
   mkChart('ovEnrollTrend', { type:'line',
     data:{ labels:es.terms, datasets:[
       {label:'BSN', data:es.bsn, borderColor:t.s1, backgroundColor:t.s1+'22', tension:.3, borderWidth:2, pointRadius:2, fill:false},
-      {label:'ADN', data:es.adn, borderColor:t.s2, backgroundColor:t.s2+'22', tension:.3, borderWidth:2, pointRadius:2, fill:false},
+      {label:'AAS', data:es.adn, borderColor:t.s2, backgroundColor:t.s2+'22', tension:.3, borderWidth:2, pointRadius:2, fill:false},
       {label:'PN', data:es.pn, borderColor:t.s3, backgroundColor:t.s3+'22', tension:.3, borderWidth:2, pointRadius:2, fill:false},
     ]},
     options: baseChartOptions(true)
@@ -4908,9 +5094,9 @@ function pageOverview(){
   const mixTerm = resolveRealTerm(state.term).term;
   const mixDict = REAL_DATA.enrollment_by_program_term[mixTerm];
   mkChart('ovProgramMix', { type:'bar',
-    data:{ labels:['BSN','ADN','PN'], datasets:[{ data:[
+    data:{ labels:['BSN','AAS','PN'], datasets:[{ data:[
         sumRealProgramValue(mixDict, REAL_PROGRAM_MAP.BSN),
-        sumRealProgramValue(mixDict, REAL_PROGRAM_MAP.ADN),
+        sumRealProgramValue(mixDict, REAL_PROGRAM_MAP.AAS),
         sumRealProgramValue(mixDict, REAL_PROGRAM_MAP.PN)
       ], backgroundColor:[t.s1,t.s2,t.s3], borderRadius:4, maxBarThickness:46 }] },
     options: { ...baseChartOptions(false), plugins:{...baseChartOptions(false).plugins, legend:{display:false}} }
@@ -4991,7 +5177,7 @@ function pageEnrollment(){
     ${chartCard({id:'enrFunnel', title:'Application → Enrollment Funnel', sub:state.term, height:'chart-wrap tall', status:'pending',
       tableHeaders:['Stage','Count'], tableRows: funnelTable(apps,conv)})}
     ${chartCard({id:'enrByProgram', title:'Enrollment by Program &amp; Term', sub:'Headcount, all 6 uploaded terms', height:'chart-wrap tall', status:'real',
-      tableHeaders:['Term','BSN','ADN','PN'], tableRows: realTrendTable()})}
+      tableHeaders:['Term','BSN','AAS','PN'], tableRows: realTrendTable()})}
   </div>
 
   <div class="section-title">Capacity signals</div>
@@ -5024,12 +5210,12 @@ function pageEnrollment(){
   mkChart('enrByProgram', { type:'line',
     data:{ labels:es.terms, datasets:[
       {label:'BSN', data:es.bsn, borderColor:t.s1, tension:.3, borderWidth:2, pointRadius:2, fill:false},
-      {label:'ADN', data:es.adn, borderColor:t.s2, tension:.3, borderWidth:2, pointRadius:2, fill:false},
+      {label:'AAS', data:es.adn, borderColor:t.s2, tension:.3, borderWidth:2, pointRadius:2, fill:false},
       {label:'PN', data:es.pn, borderColor:t.s3, tension:.3, borderWidth:2, pointRadius:2, fill:false},
     ]}, options: baseChartOptions(true)
   });
 
-  const progs = ['BSN','ADN','PN'];
+  const progs = ['BSN','AAS','PN'];
   const wl = progs.map((p,i)=>Math.round(waitlist*(i===0?.5:i===1?.32:.18)*(0.85+jitter('wl'+p,.3))));
   mkChart('enrWaitlist', { type:'bar',
     data:{ labels:progs, datasets:[{ data:wl, backgroundColor:[t.s1,t.s2,t.s3], borderRadius:4, maxBarThickness:60 }] },
@@ -5048,7 +5234,7 @@ function funnelTable(apps,conv){
   return stages.map(([s,v])=>[s, fmtInt(v)]);
 }
 function waitlistTable(waitlist){
-  return [['BSN',fmtInt(waitlist*.5)],['ADN',fmtInt(waitlist*.32)],['PN',fmtInt(waitlist*.18)]];
+  return [['BSN',fmtInt(waitlist*.5)],['AAS',fmtInt(waitlist*.32)],['PN',fmtInt(waitlist*.18)]];
 }
 function examDistTable(){
   return [['<60%','~4%'],['60-69%','~13%'],['70-79%','~34%'],['80-89%','~36%'],['90-100%','~13%']];
@@ -5215,7 +5401,7 @@ function pageRetention(){
   <div class="grid grid-2">
     ${chartCard({id:'retReasons', title:'Withdrawal Reason Breakdown', sub:(rWd.isFallback?realTermNote(state.term):rWd.resolvedTerm)+' — all programs, pooled', status:'real',
       tableHeaders:['Reason','Count'], tableRows: realWdReasonTable()})}
-    ${chartCard({id:'retLadder', title:'PN → AAS/ADN → BSN Ladder Progression', sub:'Of students whose first program registration was Practical Nursing', status:'real',
+    ${chartCard({id:'retLadder', title:'PN → AAS → BSN Ladder Progression', sub:'Of students whose first program registration was Practical Nursing', status:'real',
       tableHeaders:['Outcome','Students'], tableRows: ladderTable()})}
   </div>
   `;
@@ -5243,7 +5429,7 @@ function pageRetention(){
   mkChart('retReasons', { type:'bar', data:{ labels:reasonEntries.map(([r])=>r), datasets:[{ data:reasonEntries.map(([,v])=>v), backgroundColor:t.s7, borderRadius:4 }] },
     options:{ ...baseChartOptions(false), indexAxis:'y', plugins:{...baseChartOptions(false).plugins, legend:{display:false}} } });
 
-  const ladderLabels = ['PN-origin students','Reached AAS/ADN or higher','Reached BSN'];
+  const ladderLabels = ['PN-origin students','Reached AAS or higher','Reached BSN'];
   const ladderVals = lr ? [lr.pn_origin_n, lr.reached_aas_n, lr.reached_bsn_n] : [0,0,0];
   mkChart('retLadder', { type:'bar', data:{ labels:ladderLabels, datasets:[{ data:ladderVals, backgroundColor:[t.s3,t.s1,t.s2], borderRadius:4 }] },
     options:{ ...baseChartOptions(false), indexAxis:'y', plugins:{...baseChartOptions(false).plugins, legend:{display:false}} } });
@@ -5252,7 +5438,7 @@ function pageRetention(){
 // in a fixed, sensible display order (not alphabetical).
 function realRetByProgramPrograms(){
   const present = new Set(REAL_DATA.retention_by_program.map(r=>r.program));
-  const order = ['PN','ADN (1+1)','ADN','BSN','RN-to-BSN'];
+  const order = ['PN','AAS (1+1)','AAS','BSN','RN-to-BSN'];
   return order.filter(p=>present.has(p));
 }
 function realRetByProgramTable(){
@@ -5284,7 +5470,7 @@ function ladderTable(){
   if(!lr) return [];
   return [
     ['PN-origin students', lr.pn_origin_n],
-    ['Reached AAS/ADN or higher', lr.reached_aas_n],
+    ['Reached AAS or higher', lr.reached_aas_n],
     ['Reached BSN', lr.reached_bsn_n],
   ];
 }
@@ -5294,7 +5480,7 @@ function ladderTable(){
 ========================================================================= */
 function pageClinical(){
   const t = tokens();
-  const nclex = metric('nclex', {base:.87, spread:.03, programAdj:{PN:.05,ADN:-.02}});
+  const nclex = metric('nclex', {base:.87, spread:.03, programAdj:{PN:.05,AAS:-.02}});
   const completion = metric('completion',{base:.71,spread:.03,min:.5,max:.9});
   const placement = metric('placement',{base:.89,spread:.03,min:.6,max:.98});
   const clinHours = metric('clinhours',{base:.93,spread:.03,min:.7,max:1});
@@ -5338,7 +5524,7 @@ function pageClinical(){
       {label:'Demand', data:demand, backgroundColor:t.s2, borderRadius:4},
     ]}, options:{ ...baseChartOptions(true), indexAxis:'y' } });
 
-  const progs = ['BSN','ADN','PN'];
+  const progs = ['BSN','AAS','PN'];
   const passRates = progs.map((p,i)=>Math.round(metric('nclexP'+i,{base:[.90,.85,.92][i],spread:.03})*100));
   mkChart('clNclexProg', { type:'bar', data:{ labels:progs, datasets:[
       {label:'Program Pass Rate', data:passRates, backgroundColor:t.s3, borderRadius:4},
@@ -5357,8 +5543,8 @@ function siteCapTable(){
   const rotations = ['Med-Surg','OB','Pediatrics','Psych','Community'];
   return rotations.map((r,i)=>{ const cap=Math.round(metric('cap'+i,{base:.7,spread:.1,min:.4,max:1})*90); const dem=Math.round(cap*metric('dem'+i,{base:.95,spread:.15,min:.6,max:1.2})); return [r,cap,dem]; });
 }
-function nclexTable(){ const progs=['BSN','ADN','PN']; return progs.map((p,i)=>[p, Math.round(metric('nclexP'+i,{base:[.90,.85,.92][i],spread:.03})*100)+'%','88.2%']); }
-function timeToDegreeTable(){ const progs=['BSN','ADN','PN']; const planned=[36,24,12]; return progs.map((p,i)=>[p, planned[i]+' mo', Math.round(planned[i]*metric('t2d'+i,{base:1.08,spread:.06,min:1,max:1.3}))+' mo']); }
+function nclexTable(){ const progs=['BSN','AAS','PN']; return progs.map((p,i)=>[p, Math.round(metric('nclexP'+i,{base:[.90,.85,.92][i],spread:.03})*100)+'%','88.2%']); }
+function timeToDegreeTable(){ const progs=['BSN','AAS','PN']; const planned=[36,24,12]; return progs.map((p,i)=>[p, planned[i]+' mo', Math.round(planned[i]*metric('t2d'+i,{base:1.08,spread:.06,min:1,max:1.3}))+' mo']); }
 
 /* =========================================================================
    PAGE: FACULTY & OPERATIONS
@@ -5453,14 +5639,40 @@ function pageEquity(){
   const ftptLabel = useCreditBased
     ? `Retention rate, pooled across all uploaded term-pairs — classified by total registered credits/term (${REAL_DATA.full_time_credit_threshold}+ = Full-Time, a standard assumption pending Felbry's confirmation)`
     : 'Retention rate, pooled across all uploaded term-pairs (self-reported Enroll Type)';
+  // HS Diploma vs. GED retention gap is now real (2026-10-27 batch) --
+  // pooled across all uploaded term-pairs, same pattern as the credit-load
+  // Full-Time/Part-Time split above.
+  const hsHS = REAL_DATA.retention_by_hs_education && REAL_DATA.retention_by_hs_education['High School Diploma'];
+  const hsGED = REAL_DATA.retention_by_hs_education && REAL_DATA.retention_by_hs_education['GED'];
+  const useHsReal = !!(hsHS && hsGED && hsHS.rate!=null && hsGED.rate!=null);
+
   const pairs = [
     {label:'Full-Time vs. Part-Time', a:'Full-Time', b:'Part-Time', real:true, aVal:ftRate, bVal:ptRate,
       metricLabel: ftptLabel},
+    {label:'HS Diploma vs. GED Entry', a:'HS Diploma', b:'GED', real:useHsReal,
+      aVal: useHsReal?hsHS.rate:undefined, bVal: useHsReal?hsGED.rate:undefined, metricKey:'gapGED', base:.86, gap:.10,
+      metricLabel: 'Retention rate, pooled across all uploaded term-pairs — classified by entry high-school credential (comprehensive student-level extract, not limited to one entry cohort)'},
     {label:'Continuing-Gen vs. First-Gen', a:'Continuing-Gen', b:'First-Gen', metricKey:'gapFG', base:.87, gap:.09},
     {label:'On-Ground vs. Online Delivery', a:'On-Ground', b:'Online', metricKey:'gapDM', base:.85, gap:.05},
     {label:'Not Employed vs. Working Students', a:'Not Employed', b:'Working', metricKey:'gapEmp', base:.88, gap:.08},
-    {label:'HS Diploma vs. GED Entry', a:'HS Diploma', b:'GED', metricKey:'gapGED', base:.86, gap:.10},
   ];
+
+  // Demographic composition (Age Band, Ethnicity, Gender) is now real as of
+  // the 2026-10-27 batch -- all three share the same class-enrollment-based
+  // population source as retention_by_program/faculty_ratio/full_time_part_time
+  // (confirmed by an exact 187-student Fall 2024 population match), counted
+  // once per student per semester per Felbry's own methodology doc. Barrier
+  // Flags (childcare/transportation) remain pending -- no such field has
+  // been uploaded in any batch.
+  const demoTerm = resolveRealTerm(state.term);
+  const demoSub = demoTerm.isFallback ? realTermNote(state.term) : demoTerm.term;
+  const ageBandOrder = ['Under 20','20-24','25-29','30-34','35-39','40+'];
+  const ageDict = REAL_DATA.enrollment_by_age_band_term[demoTerm.term] || {};
+  const ageLabels = ageBandOrder.filter(k=>ageDict[k]!=null);
+  const ethDict = REAL_DATA.enrollment_by_ethnicity_term[demoTerm.term] || {};
+  const ethEntries = Object.entries(ethDict).sort((a,b)=>b[1]-a[1]);
+  const genDict = REAL_DATA.enrollment_by_gender_term[demoTerm.term] || {};
+  const genEntries = Object.entries(genDict).sort((a,b)=>b[1]-a[1]);
 
   const html = `
   <div class="section-note">Cross-tab views below explain <b>why</b> the metrics on other pages move for different groups of students. All figures are reported in aggregate, de-identified form — never at the individual-student level — to protect student privacy.</div>
@@ -5469,23 +5681,33 @@ function pageEquity(){
   <div class="grid grid-2">
     ${pairs.map((p,i)=>equityCompareCard(p,i)).join('')}
   </div>
-  <div class="footnote">Pending: First-Gen, Employment status, and HS Diploma/GED aren't captured anywhere in the uploaded data. On-Ground vs. Online is technically present (Method of Delivery) but 804 of 808 roster rows are "Residential" — not enough variation to compare.</div>
+  <div class="footnote">Pending: First-Gen and Employment status aren't captured anywhere in the uploaded data. On-Ground vs. Online is technically present (Method of Delivery) but 804 of 808 roster rows are "Residential" — not enough variation to compare.</div>
 
   <div class="section-title">Demographic composition</div>
   <div class="grid grid-2">
-    ${chartCard({id:'eqComposition', title:'Enrollment Composition by Age Band', sub:state.term, status:'pending',
+    ${chartCard({id:'eqComposition', title:'Enrollment Composition by Age Band', sub:demoSub, status:'real',
       tableHeaders:['Age Band','Share'], tableRows: ageTable()})}
+    ${chartCard({id:'eqEthnicity', title:'Enrollment Composition by Ethnicity', sub:demoSub, status:'real',
+      tableHeaders:['Ethnicity','Share'], tableRows: ethnicityTable()})}
+    ${chartCard({id:'eqGender', title:'Enrollment Composition by Gender', sub:demoSub, status:'real',
+      tableHeaders:['Gender','Share'], tableRows: genderTable()})}
     ${chartCard({id:'eqBarriers', title:'Barrier Flags Among Withdrawn Students', sub:'Transportation &amp; childcare needs, '+state.term, status:'pending',
       tableHeaders:['Barrier','Share of Withdrawals'], tableRows: barrierTable()})}
   </div>
-  <div class="footnote">Pending: age band and barrier-flag (childcare/transportation) data are not present in the uploaded data. Demographic and barrier data, once available, would be used only in aggregate to guide program design — never for individual admissions or grading decisions.</div>
+  <div class="footnote">Pending: barrier-flag (childcare/transportation) data is not present in the uploaded data. Demographic and barrier data is used only in aggregate to guide program design — never for individual admissions or grading decisions.</div>
   `;
   document.getElementById('pageContent').innerHTML = html;
 
-  const ageBands = ['18-22','23-27','28-35','36-45','46+'];
-  const ageVals = [0.34,0.27,0.21,0.13,0.05].map((v,i)=>Math.round(v*100*(0.9+jitter('age'+i,.15))));
-  mkChart('eqComposition', { type:'bar', data:{ labels:ageBands, datasets:[{ data:ageVals, backgroundColor:t.s1, borderRadius:4 }] },
+  const ageTotal = ageLabels.reduce((a,k)=>a+ageDict[k],0);
+  mkChart('eqComposition', { type:'bar', data:{ labels:ageLabels, datasets:[{ data:ageLabels.map(k=>ageDict[k]), backgroundColor:t.s1, borderRadius:4 }] },
     options:{ ...baseChartOptions(false), plugins:{...baseChartOptions(false).plugins, legend:{display:false}} } });
+
+  const seriesColors = [t.s1,t.s2,t.s3,t.s4,t.s5,t.s6,t.s7,t.s8];
+  mkChart('eqEthnicity', { type:'doughnut', data:{ labels:ethEntries.map(e=>e[0]), datasets:[{ data:ethEntries.map(e=>e[1]), backgroundColor:ethEntries.map((e,i)=>seriesColors[i%seriesColors.length]) }] },
+    options:{ ...baseChartOptions(false), plugins:{...baseChartOptions(false).plugins, legend:{display:true, position:'right'}}, scales:{} } });
+
+  mkChart('eqGender', { type:'doughnut', data:{ labels:genEntries.map(e=>e[0]), datasets:[{ data:genEntries.map(e=>e[1]), backgroundColor:genEntries.map((e,i)=>seriesColors[i%seriesColors.length]) }] },
+    options:{ ...baseChartOptions(false), plugins:{...baseChartOptions(false).plugins, legend:{display:true, position:'right'}}, scales:{} } });
 
   const barriers = ['Childcare','Transportation','Both','Neither'];
   const bv = [0.22,0.17,0.09,0.52].map((v,i)=>Math.round(v*100*(0.9+jitter('bar'+i,.15))));
@@ -5510,7 +5732,27 @@ function equityCompareCard(p,i){
     <div class="gap-flag" style="color:var(--text-muted)">${p.real?p.metricLabel:'Completion/retention rate'} — <b style="color:var(--text-primary)">${winner}</b> higher by <b style="color:var(--text-primary)">${pct(gapAbs,1)}</b> points</div>
   </div>`;
 }
-function ageTable(){ const ageBands=['18-22','23-27','28-35','36-45','46+']; const ageVals=[0.34,0.27,0.21,0.13,0.05]; return ageBands.map((a,i)=>[a, Math.round(ageVals[i]*100*(0.9+jitter('age'+i,.15)))+'%']); }
+function ageTable(){
+  const r = resolveRealTerm(state.term);
+  const dict = REAL_DATA.enrollment_by_age_band_term[r.term] || {};
+  const order = ['Under 20','20-24','25-29','30-34','35-39','40+'].filter(k=>dict[k]!=null);
+  const total = order.reduce((a,k)=>a+dict[k],0);
+  return order.map(k=>[k, total?pct(dict[k]/total,0):'—']);
+}
+function ethnicityTable(){
+  const r = resolveRealTerm(state.term);
+  const dict = REAL_DATA.enrollment_by_ethnicity_term[r.term] || {};
+  const entries = Object.entries(dict).sort((a,b)=>b[1]-a[1]);
+  const total = entries.reduce((a,e)=>a+e[1],0);
+  return entries.map(([k,v])=>[k, total?pct(v/total,0):'—']);
+}
+function genderTable(){
+  const r = resolveRealTerm(state.term);
+  const dict = REAL_DATA.enrollment_by_gender_term[r.term] || {};
+  const entries = Object.entries(dict).sort((a,b)=>b[1]-a[1]);
+  const total = entries.reduce((a,e)=>a+e[1],0);
+  return entries.map(([k,v])=>[k, total?pct(v/total,0):'—']);
+}
 function barrierTable(){ const barriers=['Childcare','Transportation','Both','Neither']; const bv=[0.22,0.17,0.09,0.52]; return barriers.map((b,i)=>[b, Math.round(bv[i]*100*(0.9+jitter('bar'+i,.15)))+'%']); }
 
 /* =========================================================================
@@ -5522,13 +5764,13 @@ const METHODOLOGY = [
     calc:'Each Enrollment Data file is an entry-cohort roster (every row shares one Start Date = that file’s term), not a per-term snapshot, so a term’s active headcount cannot be read directly off one file. We built one master roster of enrollment "spells" (Start Date → Grad./Withdraw Date) from all 6 files, inferred a 6-term academic calendar (a term’s start = the mode Start Date in its file; its end = the day before the next term’s start), then counted a student as active in a term if they actually started (excluding "No Start"/"New Applicant"/"Accepted") and their spell overlaps that term’s date window. Distinct student IDs active in the selected term = Total Enrollment.' },
   { kpi:'Enrollment by Program / Program Mix', pages:'Overview, Enrollment',
     source:'Same master roster as Total Enrollment, plus the Program column',
-    calc:'Same active-in-term reconstruction as Total Enrollment, grouped by Program. Program names are normalized (e.g. "Associate of Applied Science in Nursing One + One" → ADN; "RN to BSN Completion Program" grouped into BSN, since it is a very small bachelor’s-completion cohort with no dashboard filter of its own).' },
+    calc:'Same active-in-term reconstruction as Total Enrollment, grouped by Program. Program names are normalized (e.g. "Associate of Applied Science in Nursing One + One" → AAS; "RN to BSN Completion Program" grouped into BSN, since it is a very small bachelor’s-completion cohort with no dashboard filter of its own).' },
   { kpi:'Term-to-Term Retention (school-wide)', pages:'Overview, Retention',
     source:'Master roster (active-in-term reconstruction above)',
     calc:'For each pair of consecutive terms, retention = (students active in both terms) ÷ (students active in the earlier term). Computed for all 5 consecutive term-pairs in the upload. School-wide only — see "Retention Rate by Program" below for the per-program breakdown, which now uses a different, more complete source.' },
   { kpi:'Retention Rate by Program', pages:'Overview, Retention',
     source:'Retention Rate by Program Data (6 files, class-enrollment-based: Student ID, Class Name, Class Start/End Date, Program) — new in the 2026-10-11 batch; now the authoritative source for program-level retention, in place of the registration-roster estimate used previously.',
-    calc:'Retention = (students with class activity in both term n and term n+1, same program) ÷ (students with class activity in term n, same program), for programs with ≥15 students in a given transition (ADN and PN clear this bar; BSN/RN-to-BSN transitions stay too small and are omitted). Both the numerator and denominator population come from THIS SAME extract — important, because its per-term population runs well above the registration roster’s (e.g. 187 vs. 68 students for Fall 2024); mixing the two produced implausible sub-35% rates that were an artifact of comparing a complete population against an undercounted one, not real retention. See the data-quality finding below for what this implies about roster-based Overview metrics. Falls back to the old roster-based estimate (both ends from the roster) if this extract is ever absent.' },
+    calc:'Retention = (students with class activity in both term n and term n+1, same program) ÷ (students with class activity in term n, same program), for programs with ≥15 students in a given transition (AAS and PN clear this bar; BSN/RN-to-BSN transitions stay too small and are omitted). Both the numerator and denominator population come from THIS SAME extract — important, because its per-term population runs well above the registration roster’s (e.g. 187 vs. 68 students for Fall 2024); mixing the two produced implausible sub-35% rates that were an artifact of comparing a complete population against an undercounted one, not real retention. See the data-quality finding below for what this implies about roster-based Overview metrics. Falls back to the old roster-based estimate (both ends from the roster) if this extract is ever absent.' },
   { kpi:'Withdrawal Rate', pages:'Overview, Retention',
     source:'6 Withdrawn Data files (genuine point-in-time withdrawal extracts — verified these vary Enrolled Semester within each file, unlike the entry-cohort Enrollment files)',
     calc:'Rate = (count of withdrawal records in that term’s file) ÷ (reconstructed active headcount for that term, from the master roster). Not yet broken out by Program — shown school-wide regardless of the Program filter.' },
@@ -5553,15 +5795,27 @@ const METHODOLOGY = [
   { kpi:'Withdrawals Before Midterm', pages:'Retention',
     source:'Withdrawals Before Midterm Data (6 files): Grade Title, Course Number, Class Start Date, Class End Date — no student ID, so each row is one course-withdrawal EVENT, not a unique student',
     calc:'Grade "W" = withdrew before the course’s midterm point; "WP" or "WF" = withdrew after. This sidesteps needing one midpoint date that would have to work across 8-week, second-8-week, and full-semester courses alike. Rate = before-midterm events ÷ (before + after), overall and by term (term derived from Class Start Date against the official registrar calendar). No dedup is applied to this file — see the data-quality note below for why.' },
-  { kpi:'PN → AAS/ADN → BSN Ladder Rate', pages:'Retention',
+  { kpi:'PN → AAS → BSN Ladder Rate', pages:'Retention',
     source:'PN-AAS-BSN Ladder Rate Data: Student ID, Program, Registration Status, Start Date, Grad./Withdraw Date, Enrolled Semester (full historical Program Registration records, not limited to Fall 2024–Summer 2026)',
-    calc:'Felbry’s methodology doc establishes that the same Student ID recurs across program registrations (confirmed: 286 of 3,188 students appear under more than one Program value) but stops short of a final formula, so this uses the most direct reading of "ladder rate": among students whose EARLIEST program registration (by Start Date) was Practical Nursing, what share also registered, at any later date, in a higher rung — Associate of Applied Science in Nursing / "One + One" / Registered Nursing (AAS/ADN), or Bachelor of Science in Nursing / RN-to-BSN Completion (BSN)? A single "AASN PN-Test" row is treated as a junk record and excluded.' },
+    calc:'Felbry’s methodology doc establishes that the same Student ID recurs across program registrations (confirmed: 286 of 3,188 students appear under more than one Program value) but stops short of a final formula, so this uses the most direct reading of "ladder rate": among students whose EARLIEST program registration (by Start Date) was Practical Nursing, what share also registered, at any later date, in a higher rung — Associate of Applied Science in Nursing / "One + One" / Registered Nursing (AAS), or Bachelor of Science in Nursing / RN-to-BSN Completion (BSN)? A single "AASN PN-Test" row is treated as a junk record and excluded.' },
   { kpi:'Full-Time vs. Part-Time Gap (Equity)', pages:'Demographics & Equity',
     source:'Full-Time vs. Part-Time Data (6 files, credit-hour based: Student ID, Course Number, Credit, Class Start Date) — new in the 2026-10-11 batch; now the authoritative source per Felbry’s own methodology doc, in place of the self-reported "Enroll Type" field (kept as an automatic fallback if this extract is ever absent).',
     calc:'Each student’s registered credits are summed per term from this extract, then classified Full-Time if ≥12 credits that term, else Part-Time (12 is the standard U.S. undergraduate full-time threshold — Felbry’s doc calls for "the institutional full-time/part-time credit-hour rule" without stating the number, so this is Claude’s own reasonable default pending the school’s confirmation). That classification is joined by Student ID to the same consecutive-term "retained into n+1" definition used for Term-to-Term Retention, and retention is pooled by Full-Time/Part-Time across all 5 term transitions. (Current result: Full-Time 85.8% vs. Part-Time 71.6%, n=401/321.)' },
   { kpi:'Faculty : Student Ratio', pages:'Faculty & Operations',
     source:'Faculty : Student Ratio Data (6 files, class/section-level: Student ID, Class Name, Instructor Last/First Name, Class Start/End Date) — new in the 2026-10-11 batch.',
     calc:'Per term: distinct Student IDs across all classes that term ÷ distinct real instructors across those same classes. "TBD" — Orbund’s placeholder for an unassigned instructor — is excluded from the faculty count so it doesn’t get counted as a real person understating the ratio. Reported school-wide, not yet broken out by program.' },
+  { kpi:'Enrollment Composition by Age Band', pages:'Demographics & Equity',
+    source:'Enrollment by Age Data (6 files, class-enrollment-based: Student ID, Date of Birth, Program, Class Start Date) — new in the 2026-10-27 batch; same superior population source as Retention Rate by Program/Faculty Ratio/Full-Time-Part-Time (confirmed by an exact 187-student Fall 2024 population match).',
+    calc:'Each student counted once per term (deduped by Student ID + term, term read from each row’s own Class Start Date against the official registrar calendar — not the Enrolled Semester column, which reflects each student’s original entry cohort rather than the term a given class row belongs to). Age = (term’s official start date − Date of Birth), in whole years, per Felbry’s own methodology doc generalizing its Fall-2024-specific "age as of August 26, 2024" instruction to every term. Bands: Under 20, 20-24, 25-29, 30-34, 35-39, 40+ (Felbry’s own Table 9).' },
+  { kpi:'Enrollment Composition by Ethnicity', pages:'Demographics & Equity',
+    source:'Enrollment by Ethnicity Data (6 files, same population/term logic as Age Band above, Student Race/Ethnicity in place of Date of Birth) — new in the 2026-10-27 batch.',
+    calc:'Each student counted once per term, grouped by their Student Race/Ethnicity value as recorded in Orbund. Missing/unspecified values are kept as their own category rather than dropped or reassigned, per Felbry’s own methodology doc.' },
+  { kpi:'Enrollment Composition by Gender', pages:'Demographics & Equity',
+    source:'Enrollment by Gender Data (6 files: Student ID, Student Gender, Program, Class Name) — new in the 2026-10-27 batch. Unlike every other extract in this archive, this one carries no internal date or Enrolled-Semester column (an Orbund export artifact that instead duplicates its Program/Class Name columns), so each file’s term is read from its filename.',
+    calc:'Each student counted once per term, grouped by their Student Gender value as recorded in Orbund (kept as recorded, including missing/unspecified, per Felbry’s own methodology doc).' },
+  { kpi:'HS Diploma vs. GED Entry Gap (Equity)', pages:'Demographics & Equity',
+    source:'HS Diploma vs. GED Entry Data (1 comprehensive student-level file, not per-term, spanning cohorts back to Fall 2017: Student ID, Student Highest Level of Education, Program, Enrolled Semester) — new in the 2026-10-27 batch.',
+    calc:'Student Highest Level of Education is a stable per-student attribute (confirmed: zero conflicting values across a student’s multiple rows), so one row per student is joined to the master roster by Student ID. Only "High School Diploma" and "GED" are classified here — per Felbry’s own methodology doc, other values (College, Associate’s/Bachelor’s/Graduate Degree, blank) are a separate population intentionally excluded rather than guessed into one of these two buckets. Retention is then pooled by that classification across all uploaded consecutive term-pairs, the same way as the Full-Time vs. Part-Time gap above.' },
 ];
 const PENDING_ITEMS = [
   { kpi:'NCLEX First-Time Pass Rate', pages:'Overview, Clinical', reason:'No licensure-exam results file (e.g. an OBN/ABHES export) was included in this upload batch.' },
@@ -5571,14 +5825,14 @@ const PENDING_ITEMS = [
   { kpi:'Faculty late submissions / Faculty workload / Course evaluations / Room utilization', pages:'Overview, Faculty', reason:'No faculty roster, timeliness log, evaluation, or facilities-booking data has been uploaded.' },
   { kpi:'Applications / Admissions funnel / Exam scores / Waitlist / Section fill rate', pages:'Enrollment', reason:'This batch has enrollment and withdrawal records but nothing upstream of enrollment (inquiries, applications, admissions exam scores, waitlists) or course-capacity data.' },
   { kpi:'Completion Rate (accreditation-style) / Job Placement Rate / Clinical Hours Completion / Time-to-Degree', pages:'Clinical', reason:'No graduation-audit, employment-outcomes, clinical-hours-logging, or program-length-tracking data has been uploaded. (A rough "graduate share of resolved enrollment spells" proxy was computed during analysis but is not shown — it is not equivalent to a real completion-rate calculation and risks being misread as one.)' },
-  { kpi:'Continuing-Gen vs. First-Gen, Employment status, HS Diploma vs. GED, Age Band, Barrier Flags', pages:'Demographics & Equity', reason:'None of these fields exist anywhere in the uploaded data.' },
+  { kpi:'Continuing-Gen vs. First-Gen, Employment status, Barrier Flags', pages:'Demographics & Equity', reason:'None of these fields exist anywhere in the uploaded data.' },
   { kpi:'On-Ground vs. Online Delivery (Equity)', pages:'Demographics & Equity', reason:'Method of Delivery is present, but 804 of 808 roster rows are "Residential" — not enough variation to produce a meaningful comparison yet.' },
 ];
 function pageDocumentation(){
   const html = `
   <div class="section-note">This page is the data-governance record for the dashboard: for every metric currently marked <b>green</b> (wired to real uploaded data), exactly which files and columns feed it and how it’s calculated; and for every metric still <b>amber</b> (pending/demo), exactly what’s missing. As new data batches are uploaded, more rows move from the pending list into the methodology table below — nothing here changes retroactively without a documented reason.</div>
 
-  <div class="section-title">${statusDot('real')}Methodology — metrics wired to real data (batches: 2026-09-26, 2026-10-01, 2026-10-11)</div>
+  <div class="section-title">${statusDot('real')}Methodology — metrics wired to real data (batches: 2026-09-26, 2026-10-01, 2026-10-11, 2026-10-27)</div>
   <div class="card">
     <div class="table-scroll"><table class="data-table doc-table">
       <thead><tr><th style="width:22%">KPI / Chart</th><th style="width:12%">Dashboard page(s)</th><th style="width:66%">Source data &amp; calculation</th></tr></thead>
@@ -5659,9 +5913,14 @@ function renderPage(key){
   document.getElementById('dataStatusLegend').style.display = (key==='documentation') ? 'none' : 'flex';
   PAGES[key].render();
 }
-document.querySelectorAll('.nav-item').forEach(item=>{
+// Scoped to #navList only -- the Analytics group below it (About Tool /
+// Upload Data / Run Analysis) also uses the .nav-item class for visual
+// consistency, but those are plain links to real Streamlit pages outside
+// this iframe, not client-side tab switches, so they must NOT be wired to
+// the router (item.dataset.page would be undefined for them).
+document.querySelectorAll('#navList .nav-item').forEach(item=>{
   item.addEventListener('click', ()=>{
-    document.querySelectorAll('.nav-item').forEach(n=>n.classList.remove('active'));
+    document.querySelectorAll('#navList .nav-item').forEach(n=>n.classList.remove('active'));
     item.classList.add('active');
     renderPage(item.dataset.page);
     document.getElementById('pageContent').scrollIntoView({behavior:'instant', block:'start'});

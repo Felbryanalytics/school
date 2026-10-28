@@ -25,7 +25,16 @@ from render_dashboard import render_dashboard_html, RenderError  # noqa: E402
 from git_sync import pull_latest, sync_configured, GitSyncError  # noqa: E402
 from auth import require_login, inject_branding, sidebar_signout  # noqa: E402
 
-st.set_page_config(page_title="Dashboard -- Felbry KPI System", page_icon="📊", layout="wide")
+st.set_page_config(
+    page_title="Dashboard -- Felbry KPI System", page_icon="📊", layout="wide",
+    # Collapsed by default: the embedded dashboard HTML below draws its OWN
+    # full sidebar (brand, 8 content tabs, and the Analytics group used to
+    # reach About Tool / Upload Data / Run Analysis) -- that IS the unified
+    # nav for the whole tool now. Streamlit's native sidebar still exists
+    # here (for Sign out, below), but starting it collapsed avoids a second,
+    # redundant sidebar competing for space with the dashboard's own one.
+    initial_sidebar_state="collapsed",
+)
 
 # Gate at the Streamlit level, same as every other page. Because this page
 # already enforces that gate, the embedded HTML below is told to skip its

@@ -55,10 +55,6 @@ def _global_css() -> str:
     Streamlit's own widgets (buttons, inputs, tabs, metrics, the sidebar),
     plus hiding the auto-generated page list in the sidebar until the
     viewer is signed in (so the app's structure isn't visible pre-login)."""
-    hide_nav = (
-        '[data-testid="stSidebarNav"] { display: none; }'
-        if not st.session_state.get("felbry_authed") else ""
-    )
     return f"""
     <style>
       :root {{
@@ -66,7 +62,12 @@ def _global_css() -> str:
         --felbry-maroon-dark: {BRAND_MAROON_DARK};
         --felbry-teal: {BRAND_TEAL};
       }}
-      {hide_nav}
+      /* Streamlit's own auto-generated page-list nav is hidden at ALL times
+         (not just pre-login) -- it's fully replaced by the single unified
+         sidebar this module draws instead (render_sidebar() below, or the
+         Dashboard page's own embedded sidebar), so showing both would be
+         the confusing double-navigation the unified sidebar exists to fix. */
+      [data-testid="stSidebarNav"] {{ display: none; }}
       /* Buttons */
       .stButton > button, .stDownloadButton > button, .stFormSubmitButton > button {{
         background-color: var(--felbry-maroon);
@@ -202,6 +203,75 @@ def require_login() -> None:
                 st.rerun()
 
     st.stop()
+
+
+# (icon, label, page path, key) for the Analytics group -- page paths match
+# the filenames under pages/, exactly what st.page_link() (and the existing
+# st.page_link call already in Run_Analysis.py) expects.
+_ANALYTICS_ITEMS = [
+    ("ℹ️", "About Tool", "pages/4_About_Tool.py", "about"),
+    ("📤", "Upload Data", "pages/1_Upload_Data.py", "upload"),
+    ("🔄", "Run Analysis", "pages/2_Run_Analysis.py", "run"),
+]
+
+
+def _sidebar_nav_css() -> str:
+    """Light styling for render_sidebar()'s group label, layered on top of
+    Streamlit's own st.page_link widgets (which can't be replaced with raw
+    HTML -- see render_sidebar()'s docstring for why)."""
+    return f"""
+    <style>
+      [data-testid="stSidebarContent"] {{ padding-top: 0; }}
+      .felbry-nav-group-label {{
+        font-size: 10.5px; text-transform: uppercase; letter-spacing:.06em;
+        color: #8a8a8a; margin: 14px 2px 6px; font-weight:700;
+      }}
+    </style>
+    """
+
+
+def render_sidebar(active_analytics: str | None = None) -> None:
+    """Draws the ONE unified sidebar nav shared by every page except the
+    Dashboard page itself (which carries the matching look inside its own
+    embedded HTML instead -- see dashboard_template.html's `.sidebar` and
+    its 8-tab nav, extended with a matching Analytics group there). Call
+    this instead of (just before) sidebar_signout() on About Tool / Upload
+    Data / Run Analysis.
+
+    Uses st.page_link() rather than raw `<a href>` HTML -- that was the
+    first approach tried, and it silently broke the whole point of a
+    unified nav: a plain anchor tag is a full browser navigation, which
+    opens a brand new Streamlit session with empty session_state, signing
+    the viewer back out on every single click. st.page_link() is Streamlit's
+    own client-side route, which doesn't reload the page and keeps the
+    session (and sign-in) intact -- the exact same reason the Dashboard
+    page's embedded content can't just set `target="_top"` either (that
+    sandboxed iframe has no permission to navigate the top-level page at
+    all, by design, with no workaround).
+
+    One consequence: since st.page_link's target must be a real page path,
+    not a page-plus-tab deep link, there's no way to jump straight from this
+    sidebar into one specific Dashboard tab (e.g. "Enrollment & Admissions")
+    the way the Dashboard's OWN internal sidebar can switch tabs client-side.
+    So this draws a single "Dashboard" link here, not 8 duplicate ones that
+    would silently all land on Overview regardless of label -- once on the
+    Dashboard, its own full 8-tab sidebar takes over.
+
+    `active_analytics` highlights and auto-expands the Analytics group for
+    whichever of those 3 pages is currently showing -- one of 'about',
+    'upload', 'run', or None."""
+    with st.sidebar:
+        st.markdown(_sidebar_nav_css(), unsafe_allow_html=True)
+        st.markdown('<div class="felbry-nav-group-label">Dashboard</div>', unsafe_allow_html=True)
+        st.page_link("pages/3_Dashboard.py", label="Dashboard", icon="📊")
+
+        with st.expander("Analytics", expanded=bool(active_analytics)):
+            for icon, label, path, key in _ANALYTICS_ITEMS:
+                st.page_link(
+                    path, label=label, icon=icon,
+                    disabled=(key == active_analytics),
+                    help="Current page" if key == active_analytics else None,
+                )
 
 
 def sidebar_signout() -> None:

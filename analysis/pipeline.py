@@ -40,12 +40,30 @@ WHAT CHANGED vs. the one-off script, and why it's safe:
 Every other computation, threshold, and the output JSON schema are carried
 over UNCHANGED from the validated first-batch script so the dashboard's
 existing chart code keeps working without modification.
+
+2026-10-27 batch additions: four new file types -- enrollment_by_age,
+enrollment_by_ethnicity, enrollment_by_gender, hs_diploma_vs_ged -- feeding
+four new Demographics & Equity metrics (sections 8g-8j below): Age Band
+composition, Ethnicity composition, Gender composition (all per term, one
+count per student per semester), and an HS-Diploma-vs-GED retention gap
+(via the same pooled_retention_by() helper used elsewhere). The Age/
+Ethnicity/Gender extracts are the same superior class-enrollment-based
+population source validated in the 2026-10-11 batch (faculty_ratio/
+full_time_part_time/retention_by_program), confirmed again by an exact
+187-student Fall 2024 population match. The Gender extract alone carries no
+internal date column, so its term is read from the filename instead
+(_term_from_filename). Also in this batch: the "ADN"/"ADN (1+1)" program
+short codes were renamed to "AAS"/"AAS (1+1)" throughout (PROGRAM_SHORT) to
+match Felbry's own terminology -- confirmed directly by the raw Orbund
+Program value "Associate of Applied Science in Nursing" itself spelling out
+AAS.
 """
 from __future__ import annotations
 
 import glob
 import json
 import os
+import re
 from datetime import timedelta
 
 import numpy as np
@@ -70,9 +88,9 @@ NEVER_STARTED = {'No Start', 'New Applicant', 'Accepted'}
 PROGRAM_SHORT = {
     'Practical Nursing': 'PN',
     'Practical Nursing Program': 'PN',
-    'Associate of Applied Science in Nursing One + One': 'ADN (1+1)',
-    'Associate of Applied Science in Nursing': 'ADN',
-    'Registered Nursing': 'ADN',
+    'Associate of Applied Science in Nursing One + One': 'AAS (1+1)',
+    'Associate of Applied Science in Nursing': 'AAS',
+    'Registered Nursing': 'AAS',
     'Bachelor of Science in Nursing': 'BSN',
     'RN to BSN Completion Program': 'RN-to-BSN',
 }
@@ -119,6 +137,54 @@ OFFICIAL_TERM_CALENDAR = {
     'Spring 2026': (pd.Timestamp('2026-01-05'), pd.Timestamp('2026-04-24')),
     'Summer 2026': (pd.Timestamp('2026-05-04'), pd.Timestamp('2026-08-21')),
 }
+
+# Age-band cutoffs for the Demographics & Equity "Enrollment Composition by
+# Age Band" chart (2026-10-27 batch), per Felbry's own methodology doc Table
+# 9. Age is calculated per-term as of that term's own official calendar
+# start date (OFFICIAL_TERM_CALENDAR above), generalizing Felbry's
+# Fall-2024-specific instruction ("calculate age as of August 26, 2024") to
+# every term the same way the rest of this pipeline generalizes per-term
+# rules.
+AGE_BAND_BINS = [
+    (0, 19, 'Under 20'),
+    (20, 24, '20-24'),
+    (25, 29, '25-29'),
+    (30, 34, '30-34'),
+    (35, 39, '35-39'),
+    (40, 999, '40+'),
+]
+
+
+def _age_band(age_years):
+    """Maps a float age (in years, e.g. computed as a day-count / 365.25) to
+    one of AGE_BAND_BINS's labels, or None if the age is missing/
+    unparseable. Floors to whole years first -- age bands are conventionally
+    reported in whole years, and comparing the raw fractional age directly
+    against integer bin bounds leaves gaps (e.g. 39.14 matches neither
+    '35-39' nor '40+')."""
+    if age_years is None or (isinstance(age_years, float) and np.isnan(age_years)):
+        return None
+    age_whole = int(age_years)
+    for lo, hi, label in AGE_BAND_BINS:
+        if lo <= age_whole <= hi:
+            return label
+    return None
+
+
+_TERM_FROM_FILENAME_RE = re.compile(r'(fall|spring|summer)[\s_-]*(\d{4})', re.IGNORECASE)
+
+
+def _term_from_filename(filename: str):
+    """Extracts a term label like 'Fall 2024' from a filename such as
+    'Enrolled_fall_2024_.csv'. Needed only for the Gender extract
+    (2026-10-27 batch), which -- unlike every other file type in this
+    archive -- carries no internal date or Enrolled-Semester column at all
+    (an Orbund export artifact that instead duplicates its Program/Class
+    Name columns), so its term has to come from the filename itself."""
+    m = _TERM_FROM_FILENAME_RE.search(filename)
+    if not m:
+        return None
+    return f"{m.group(1).capitalize()} {m.group(2)}"
 
 
 class PipelineError(Exception):
@@ -836,6 +902,125 @@ def run_pipeline(archive_root: str = "data_archive") -> dict:
         retention_by_credit_load = out
 
     # -----------------------------------------------------------------
+    # 8g. Enrollment composition by Age Band (2026-10-27 batch) -- per
+    #     Felbry's own methodology doc: count each Student ID only once per
+    #     semester, age calculated as of that term's official calendar
+    #     start date. This is the SAME superior class-enrollment-based
+    #     population source as faculty_ratio/full_time_part_time/
+    #     retention_by_program (confirmed by an exact 187-student Fall 2024
+    #     population match across all of them), so it is computed from its
+    #     own file's population rather than joined through the roster.
+    # -----------------------------------------------------------------
+    enrollment_by_age_band_term = {}
+    age_raw = _load_and_concat(archive_root, 'enrollment_by_age')
+    if not age_raw.empty:
+        ea = age_raw.rename(columns={
+            'Student Id Number': 'student_id', 'Student Date of Birth': 'dob',
+            'Class Start Date': 'class_start',
+        })
+        key_cols = [c for c in ['student_id', 'class_start'] if c in ea.columns]
+        if key_cols:
+            ea = _dedupe_keep_latest(ea, key_cols)
+        ea['dob'] = to_date(ea['dob'])
+        # Term comes from each row's own Class Start Date (same approach as
+        # faculty_ratio/full_time_part_time above), NOT the Enrolled
+        # Semester column -- that column is each student's original entry
+        # cohort, not the term this particular class row belongs to.
+        ea['class_start'] = to_date(ea['class_start'])
+        ea['term'] = ea['class_start'].map(_term_for_date)
+        ea = ea.dropna(subset=['term']).drop_duplicates(['student_id', 'term'])
+
+        for term, grp in ea.groupby('term'):
+            ref_start = term_calendar.get(term, {}).get('start')
+            if ref_start is None:
+                continue
+            ages = (ref_start - grp['dob']).dt.days / 365.25
+            bands = ages.map(_age_band).dropna()
+            if len(bands):
+                enrollment_by_age_band_term[term] = bands.value_counts().to_dict()
+
+    # -----------------------------------------------------------------
+    # 8h. Enrollment composition by Ethnicity (2026-10-27 batch) -- same
+    #     per-semester, count-once-per-student rule and same population
+    #     source as 8g above. Missing/unspecified values are kept as their
+    #     own category rather than dropped or reassigned, per Felbry's doc.
+    # -----------------------------------------------------------------
+    enrollment_by_ethnicity_term = {}
+    eth_raw = _load_and_concat(archive_root, 'enrollment_by_ethnicity')
+    if not eth_raw.empty:
+        et = eth_raw.rename(columns={
+            'Student Id Number': 'student_id', 'Student Race/Ethnicity': 'ethnicity',
+            'Class Start Date': 'class_start',
+        })
+        key_cols = [c for c in ['student_id', 'class_start'] if c in et.columns]
+        if key_cols:
+            et = _dedupe_keep_latest(et, key_cols)
+        # Term from Class Start Date, not Enrolled Semester -- see the Age
+        # Band section above for why.
+        et['class_start'] = to_date(et['class_start'])
+        et['term'] = et['class_start'].map(_term_for_date)
+        et['ethnicity'] = et['ethnicity'].fillna('Unspecified')
+        et = et.dropna(subset=['term']).drop_duplicates(['student_id', 'term'])
+
+        for term, grp in et.groupby('term'):
+            enrollment_by_ethnicity_term[term] = grp['ethnicity'].value_counts().to_dict()
+
+    # -----------------------------------------------------------------
+    # 8i. Enrollment composition by Gender (2026-10-27 batch) -- same rule
+    #     again, but this extract (an Orbund export artifact) carries no
+    #     internal date or Enrolled-Semester column at all, so its term is
+    #     read from the filename instead (_term_from_filename).
+    # -----------------------------------------------------------------
+    enrollment_by_gender_term = {}
+    gen_raw = _load_and_concat(archive_root, 'enrollment_by_gender')
+    if not gen_raw.empty:
+        gn = gen_raw.rename(columns={
+            'Student Id Number': 'student_id', 'Student Gender': 'gender',
+        })
+        gn['term'] = gn['_source_file'].map(_term_from_filename)
+        key_cols = [c for c in ['student_id', 'term'] if c in gn.columns]
+        if key_cols:
+            gn = _dedupe_keep_latest(gn, key_cols)
+        gn['gender'] = gn['gender'].fillna('Unspecified')
+        gn = gn.dropna(subset=['term']).drop_duplicates(['student_id', 'term'])
+
+        for term, grp in gn.groupby('term'):
+            enrollment_by_gender_term[term] = grp['gender'].value_counts().to_dict()
+
+    # -----------------------------------------------------------------
+    # 8j. HS Diploma vs. GED retention gap (2026-10-27 batch) -- per
+    #     Felbry's own methodology doc: "Student Highest Level of
+    #     Education" is a stable per-student attribute (confirmed via the
+    #     real data: zero conflicting values across a student's multiple
+    #     rows), comprehensive across cohorts rather than per-term, so one
+    #     row per student is joined to the roster by Student ID. Only
+    #     "High School Diploma" and "GED" are classified here -- per the
+    #     doc, other values (College, Associate's/Bachelor's/Graduate
+    #     Degree, blank) are a separate population that is intentionally
+    #     excluded rather than guessed into one of these two buckets. Uses
+    #     the same pooled_retention_by() helper already used for the
+    #     Full-Time/Part-Time and Program retention splits.
+    # -----------------------------------------------------------------
+    retention_by_hs_education = {}
+    hs_raw = _load_and_concat(archive_root, 'hs_diploma_vs_ged')
+    if not hs_raw.empty:
+        hs = hs_raw.rename(columns={
+            'Student Id Number': 'student_id',
+            'Student Highest Level of Education': 'hs_education',
+        })
+        key_cols = [c for c in ['student_id', 'hs_education'] if c in hs.columns]
+        if key_cols:
+            hs = _dedupe_keep_latest(hs, key_cols)
+        hs_by_student = (
+            hs.dropna(subset=['hs_education'])
+            .drop_duplicates('student_id')
+            .set_index('student_id')['hs_education']
+        )
+        hs_group_map = hs_by_student[hs_by_student.isin(['High School Diploma', 'GED'])].to_dict()
+        roster['hs_education_group'] = roster['student_id'].map(hs_group_map)
+        retention_by_hs_education = pooled_retention_by('hs_education_group')
+
+    # -----------------------------------------------------------------
     # 9. Completion proxy by enroll type.
     # -----------------------------------------------------------------
     completion_proxy = {}
@@ -924,6 +1109,13 @@ def run_pipeline(archive_root: str = "data_archive") -> dict:
         "full_time_credit_threshold": FULL_TIME_CREDIT_THRESHOLD,
         "retention_by_program_source": "class_enrollment" if len(rbp_active) else "registration_roster",
         "enrollment_coverage_check": enrollment_coverage_check,
+        "enrollment_by_age_band_term": enrollment_by_age_band_term,
+        "enrollment_by_ethnicity_term": enrollment_by_ethnicity_term,
+        "enrollment_by_gender_term": enrollment_by_gender_term,
+        "retention_by_hs_education": {
+            k: {"denominator": v["denom"], "retained": v["num"], "rate": dround_or_none(v["rate"])}
+            for k, v in retention_by_hs_education.items()
+        },
         "_archive_summary": {
             "enrollment_files": len(_archive_files(archive_root, 'enrollment')),
             "withdrawal_files": len(_archive_files(archive_root, 'withdrawal')),
@@ -939,6 +1131,10 @@ def run_pipeline(archive_root: str = "data_archive") -> dict:
             "faculty_ratio_files": len(_archive_files(archive_root, 'faculty_ratio')),
             "full_time_part_time_files": len(_archive_files(archive_root, 'full_time_part_time')),
             "retention_by_program_files": len(_archive_files(archive_root, 'retention_by_program')),
+            "enrollment_by_age_files": len(_archive_files(archive_root, 'enrollment_by_age')),
+            "enrollment_by_ethnicity_files": len(_archive_files(archive_root, 'enrollment_by_ethnicity')),
+            "enrollment_by_gender_files": len(_archive_files(archive_root, 'enrollment_by_gender')),
+            "hs_diploma_vs_ged_files": len(_archive_files(archive_root, 'hs_diploma_vs_ged')),
             "roster_rows": int(len(roster)),
             "roster_unique_students": int(roster['student_id'].nunique()),
         },

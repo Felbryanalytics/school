@@ -24,11 +24,13 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 
 from pipeline import write_kpi_output, PipelineError  # noqa: E402
 from git_sync import pull_latest, commit_and_push, sync_configured, GitSyncError  # noqa: E402
-from auth import require_login, inject_branding, sidebar_signout  # noqa: E402
+from auth import require_login, inject_branding, render_sidebar, sidebar_signout  # noqa: E402
+from duplicate_check import archive_has_pending_duplicates  # noqa: E402
 
 st.set_page_config(page_title="Run Analysis -- Felbry KPI System", page_icon="🔄", layout="wide")
 require_login()
 inject_branding("Run Analysis")
+render_sidebar(active_analytics="run")
 sidebar_signout()
 st.title("🔄 Run Analysis")
 
@@ -83,7 +85,20 @@ if os.path.exists(KPI_PATH):
 
 st.divider()
 
-if st.button("▶️ Run Analysis", type="primary"):
+# Task #10: Run Analysis stays disabled while any uploaded file is flagged
+# as duplicate content pending review on the Upload Data page -- per
+# Felbry's own request, analysis shouldn't run past an unresolved
+# duplicate-data flag without a human having looked at it first.
+pending = archive_has_pending_duplicates()
+if pending:
+    st.error(
+        "⛔ Run Analysis is disabled: one or more uploaded files are flagged as "
+        "containing duplicate data pending review. Go to **Upload Data** and "
+        "mark each flag reviewed to re-enable this.",
+        icon="⛔",
+    )
+
+if st.button("▶️ Run Analysis", type="primary", disabled=pending):
     started = time.time()
     with st.spinner("Recomputing every KPI from the full archive -- this can "
                      "take a little while as more data accumulates..."):
