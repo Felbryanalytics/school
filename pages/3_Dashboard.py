@@ -23,16 +23,21 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 
 from render_dashboard import render_dashboard_html, RenderError  # noqa: E402
 from git_sync import pull_latest, sync_configured, GitSyncError  # noqa: E402
-from auth import require_login, inject_branding, sidebar_signout  # noqa: E402
+from auth import (  # noqa: E402
+    require_login, inject_branding, inject_fullbleed_dashboard_css, render_floating_signout,
+)
 
 st.set_page_config(
     page_title="Dashboard -- Felbry KPI System", page_icon="📊", layout="wide",
-    # Collapsed by default: the embedded dashboard HTML below draws its OWN
-    # full sidebar (brand, 8 content tabs, and the Analytics group used to
-    # reach About Tool / Upload Data / Run Analysis) -- that IS the unified
-    # nav for the whole tool now. Streamlit's native sidebar still exists
-    # here (for Sign out, below), but starting it collapsed avoids a second,
-    # redundant sidebar competing for space with the dashboard's own one.
+    # Collapsed (and, below, fully hidden) because the embedded dashboard
+    # HTML draws its OWN full sidebar (brand, 8 content tabs, and the
+    # Analytics group used to reach About Tool / Upload Data / Run Analysis)
+    # -- that IS the unified nav for the whole tool now. Streamlit's native
+    # sidebar/header are hidden entirely on this page (inject_fullbleed_dashboard_css,
+    # below) rather than just collapsed, so there is exactly one sidebar and
+    # one header visible -- the dashboard's own -- matching the standalone
+    # claude.ai Artifact look staff are used to, instead of the double
+    # sidebar/double banner a staff screenshot caught.
     initial_sidebar_state="collapsed",
 )
 
@@ -42,8 +47,15 @@ st.set_page_config(
 # have to sign in a second time just to view the dashboard they already
 # unlocked on the landing page.
 require_login()
-inject_branding("Dashboard")
-sidebar_signout()
+# show_banner=False: the embedded dashboard HTML already has its own header
+# (the Felbry logo block at the top of its own sidebar) -- drawing this
+# page's separate maroon "KPI System" banner on top of that one was exactly
+# the double-banner bug reported from a screenshot. inject_branding() is
+# still called (not skipped outright) so the shared button/input CSS used by
+# the floating sign-out control below is applied.
+inject_branding("Dashboard", show_banner=False)
+inject_fullbleed_dashboard_css()
+render_floating_signout()
 
 # A quick metadata pull only -- this is a fast git fetch of already-computed
 # numbers, not a recalculation, so it doesn't slow this page down.

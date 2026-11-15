@@ -107,14 +107,23 @@ def _global_css() -> str:
     """
 
 
-def inject_branding(page_label: str = "") -> None:
+def inject_branding(page_label: str = "", show_banner: bool = True) -> None:
     """Call once near the top of every page (after st.set_page_config and
-    require_login()). Draws a slim maroon banner with the real Felbry
-    College logo and applies the shared brand CSS. `page_label` is an
-    optional right-aligned tag (e.g. "Upload Data") shown next to the logo
-    so staff always know which of the 3 pages they're on even before the
-    page's own heading renders."""
+    require_login()). Applies the shared brand CSS (buttons, inputs, sidebar)
+    and, by default, draws a slim maroon banner with the real Felbry College
+    logo. `page_label` is an optional right-aligned tag (e.g. "Upload Data")
+    shown next to the logo so staff always know which page they're on.
+
+    `show_banner=False` skips that banner -- used only by the Dashboard page
+    (see pages/3_Dashboard.py), whose embedded HTML already draws its own
+    full-width logo/header as part of its own sidebar. Drawing THIS banner on
+    top of that one produced the double-header look a staff screenshot
+    caught (one maroon strip from this function, a second one inside the
+    embedded dashboard) -- show_banner=False plus inject_fullbleed_dashboard_css()
+    below is the fix: only the dashboard's own header is shown."""
     st.markdown(_global_css(), unsafe_allow_html=True)
+    if not show_banner:
+        return
     logo_b64 = _logo_b64()
     logo_html = (
         f'<img src="data:image/png;base64,{logo_b64}" style="height:38px;width:auto;display:block;" />'
@@ -288,3 +297,122 @@ def sidebar_signout() -> None:
             st.session_state.pop("felbry_authed", None)
             st.session_state.pop("felbry_email", None)
             st.rerun()
+
+
+def inject_fullbleed_dashboard_css() -> None:
+    """Makes the Dashboard page look like the standalone claude.ai Artifact
+    rather than "a Streamlit app with a dashboard embedded in it": hides
+    every piece of Streamlit's own chrome (its native top header/menu, its
+    outer sidebar, and the default content padding), and stretches the
+    embedded dashboard's iframe to fill the entire browser viewport. Call
+    this ONCE, near the top of pages/3_Dashboard.py, instead of
+    render_sidebar()/sidebar_signout() -- the embedded dashboard already has
+    its own full sidebar and header, so showing Streamlit's on top of it is
+    exactly the double-nav/double-banner bug a staff screenshot caught.
+
+    Because the outer sidebar (and with it, the normal Sign out button) is
+    now hidden entirely, pair this with render_floating_signout() so signing
+    out is still possible from this page."""
+    st.markdown(
+        """
+        <style>
+          /* Streamlit's own top header/hamburger-menu/footer and outer
+             sidebar -- all replaced by the embedded dashboard's own header
+             and sidebar, so none of this should ever be visible here. */
+          header[data-testid="stHeader"], #MainMenu, footer {
+            display: none !important;
+          }
+          [data-testid="stSidebar"], [data-testid="collapsedControl"] {
+            display: none !important;
+          }
+          /* Remove Streamlit's default content padding so the embedded
+             dashboard's iframe can run edge-to-edge instead of sitting in
+             an inset content column. */
+          .block-container {
+            padding: 0 !important;
+            margin: 0 !important;
+            max-width: 100% !important;
+          }
+          div[data-testid="stAppViewContainer"] > .main {
+            padding: 0 !important;
+          }
+          /* The embedded dashboard's iframe itself: override Streamlit's
+             inline height/width (it sets `style="height:...px"` directly on
+             the tag) so it fills the whole viewport like a real page,
+             scrolling internally rather than Streamlit scrolling around it. */
+          iframe {
+            position: fixed !important;
+            top: 0 !important;
+            left: 0 !important;
+            width: 100vw !important;
+            height: 100vh !important;
+            border: none !important;
+          }
+          html, body {
+            overflow: hidden !important;
+          }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_floating_signout() -> None:
+    """A small "Sign out" control pinned to the top-right corner of the
+    browser viewport, floating above the embedded dashboard's iframe. Use
+    this on the Dashboard page in place of sidebar_signout() -- that one
+    lives inside Streamlit's outer sidebar, which inject_fullbleed_dashboard_css()
+    hides entirely on this page, so a viewer would otherwise have no way to
+    sign out without leaving the Dashboard page first."""
+    with st.container(key="felbry_floating_signout"):
+        email = st.session_state.get("felbry_email")
+        label = f"Sign out ({email})" if email else "Sign out"
+        if st.button(label, key="felbry_floating_signout_btn"):
+            st.session_state.pop("felbry_authed", None)
+            st.session_state.pop("felbry_email", None)
+            st.rerun()
+    st.markdown(
+        """
+        <style>
+          /* Streamlit's own stVerticalBlock wrapper for this container keeps
+             its full page width even once we set position:fixed -- only its
+             RIGHT edge moved to the fixed offset, while its LEFT edge stayed
+             off-screen, leaving the bulk of this (invisible, background-less)
+             div spanning the entire top of the page at z-index 1000000. That
+             transparent strip used to sit directly on top of the dashboard's
+             own filter bar and swallow every click aimed at it -- not a
+             filter bug, a stray full-width hit target. Fixed two ways,
+             belt-and-suspenders: (1) width:fit-content so the box shrinks
+             back down to just the button, and (2) pointer-events disabled on
+             the big outer box and re-enabled only on the button itself, so
+             even if a future Streamlit layout change widens the box again,
+             nothing underneath it can be blocked.
+
+             Pinned to the BOTTOM-right corner rather than top-right: even
+             once it was click-through-safe and correctly sized, sitting at
+             top-right still visually overlapped the dashboard's own filter
+             bar (From/To date inputs, Apply/Reset) on top of the iframe,
+             per a staff screenshot -- the dashboard's own header has no
+             reserved space for anything else up there. Bottom-right is clear
+             of the dashboard's header, filter bar, AND its own content on
+             every page. */
+          .st-key-felbry_floating_signout {
+            position: fixed !important;
+            top: auto !important;
+            bottom: 14px !important;
+            right: 18px !important;
+            left: auto !important;
+            width: fit-content !important;
+            z-index: 1000000 !important;
+            pointer-events: none !important;
+          }
+          .st-key-felbry_floating_signout .stButton > button {
+            pointer-events: auto !important;
+            box-shadow: 0 2px 10px rgba(0,0,0,.25);
+            font-size: 12.5px;
+            padding: 0.25rem 0.9rem;
+          }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )

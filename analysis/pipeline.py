@@ -265,6 +265,24 @@ def run_pipeline(archive_root: str = "data_archive") -> dict:
     # -----------------------------------------------------------------
     # 1. Enrollment -> master roster
     # -----------------------------------------------------------------
+    # Compact, date-filterable row-level records collected alongside the
+    # normal term-bucketed computation below, for the dashboard's day-level
+    # custom date-range filter (2026-11 batch). Each is a plain list of short
+    # arrays (not objects) to keep the embedded JSON small -- see the
+    # "date_range_data" section near the end of this function for the exact
+    # column order of each one and why retention-style metrics (which need
+    # TWO adjacent periods to compare) aren't included here at all.
+    _dr_enrollment_spells = []
+    _dr_withdrawals = []
+    _dr_attendance_daily = []
+    _dr_academic_rows = []
+    _dr_gpa_rows = []
+    _dr_age_rows = []
+    _dr_ethnicity_rows = []
+    _dr_faculty_rows = []
+    _dr_ftpt_rows = []
+    _dr_midterm_rows = []
+
     roster = _load_and_concat(archive_root, 'enrollment')
     if roster.empty:
         raise PipelineError(
@@ -297,6 +315,13 @@ def run_pipeline(archive_root: str = "data_archive") -> dict:
     roster = _dedupe_keep_latest(roster, ['student_id', 'entry_term', 'start_date'])
     roster['actually_started'] = ~roster['status'].isin(NEVER_STARTED)
     roster['program_short'] = roster['program'].map(PROGRAM_SHORT).fillna(roster['program'])
+
+    for r in roster.loc[roster['actually_started']].itertuples(index=False):
+        _dr_enrollment_spells.append([
+            r.student_id, r.program_short,
+            r.start_date.strftime('%Y-%m-%d') if pd.notna(r.start_date) else None,
+            r.end_date.strftime('%Y-%m-%d') if pd.notna(r.end_date) else None,
+        ])
 
     # -----------------------------------------------------------------
     # 2. Term order + calendar, inferred from the enrollment data itself.
@@ -528,6 +553,8 @@ def run_pipeline(archive_root: str = "data_archive") -> dict:
             withdrawals.get('withdrawal_reason', pd.Series(dtype=str))
             .fillna('Not stated').astype(str).str.strip().replace('', 'Not stated')
         )
+        for r in withdrawals.dropna(subset=['end_date']).itertuples(index=False):
+            _dr_withdrawals.append([r.end_date.strftime('%Y-%m-%d'), r.withdrawal_reason])
         for term, grp in withdrawals.dropna(subset=['term']).groupby('term'):
             n = len(grp)
             denom = active_counts.get(term, 0)
@@ -564,6 +591,11 @@ def run_pipeline(archive_root: str = "data_archive") -> dict:
         ap['outcome'] = np.where(ap['grade'].isin(PASS_GRADES), 'Pass',
                           np.where(ap['grade'].isin(FAIL_GRADES), 'Fail', 'Excluded'))
         graded = ap[ap['outcome'] != 'Excluded']
+        for r in graded.dropna(subset=['class_start']).itertuples(index=False):
+            _dr_academic_rows.append([
+                r.class_start.strftime('%Y-%m-%d'), r.outcome,
+                r.course_no, r.course_title,
+            ])
         graded_n = int(len(graded))
         if graded_n:
             overall_pass_rate = (graded['outcome'] == 'Pass').mean()
@@ -641,6 +673,14 @@ def run_pipeline(archive_root: str = "data_archive") -> dict:
                              np.where(gt['grade'].isin(FAIL_GRADES), 'Fail', 'Excluded'))
         gt['term'] = gt['class_start'].map(_term_for_date)
 
+        for r in gt[gt['gpa_outcome'] != 'Excluded'].dropna(
+            subset=['class_start', 'credit', 'grade_point']
+        ).itertuples(index=False):
+            _dr_gpa_rows.append([
+                r.class_start.strftime('%Y-%m-%d'), r.student_id,
+                dround_or_none(r.credit, 2), dround_or_none(r.grade_point, 2),
+            ])
+
         gpa_countable = gt[(gt['gpa_outcome'] != 'Excluded')].dropna(
             subset=['term', 'entry_cohort', 'credit', 'grade_point']
         )
@@ -681,6 +721,18 @@ def run_pipeline(archive_root: str = "data_archive") -> dict:
             attendance = _dedupe_keep_latest(attendance, key_cols)
         attendance['att_date'] = to_date(attendance.get('Attendance Date', pd.Series(dtype=str)))
         attendance['term'] = attendance['att_date'].map(_term_for_date)
+
+        # Daily (present, total_valid) tallies across ALL students -- unlike
+        # the per-student tables above, attendance is pure event counts
+        # (each row already is one student-on-one-day), so a custom date
+        # range can just sum these per-day tallies over whichever days fall
+        # in the picked window, with no re-deduplication needed.
+        for day, grp in attendance.dropna(subset=['att_date']).assign(
+            _date_only=lambda d: d['att_date'].dt.normalize()
+        ).loc[lambda d: ~d['Attendance Type'].isin(EXCLUDE_ATTENDANCE_TYPES)].groupby('_date_only'):
+            present_n = int(grp['Attendance Type'].isin(PRESENT_TYPES).sum())
+            _dr_attendance_daily.append([day.strftime('%Y-%m-%d'), present_n, int(len(grp))])
+
         for term, grp in attendance.dropna(subset=['term']).groupby('term'):
             valid = grp[~grp['Attendance Type'].isin(EXCLUDE_ATTENDANCE_TYPES)]
             present = int(valid['Attendance Type'].isin(PRESENT_TYPES).sum())
@@ -758,6 +810,9 @@ def run_pipeline(archive_root: str = "data_archive") -> dict:
                        np.where(mw['grade'].isin(['WP', 'WF']), 'after', None))
         mw = mw.dropna(subset=['when'])
         mw['term'] = mw['class_start'].map(_term_for_date)
+
+        for r in mw.dropna(subset=['class_start']).itertuples(index=False):
+            _dr_midterm_rows.append([r.class_start.strftime('%Y-%m-%d'), r.when])
 
         total = len(mw)
         before = int((mw['when'] == 'before').sum())
@@ -841,6 +896,12 @@ def run_pipeline(archive_root: str = "data_archive") -> dict:
         fr['instructor'] = (fr['instr_last'].fillna('') + ' ' + fr['instr_first'].fillna('')).str.strip()
         fr['is_real_instructor'] = fr['instr_last'].notna() & ~fr['instr_last'].isin(['TBD', ''])
 
+        for r in fr.dropna(subset=['class_start']).itertuples(index=False):
+            _dr_faculty_rows.append([
+                r.class_start.strftime('%Y-%m-%d'), r.student_id,
+                r.instructor if r.is_real_instructor else None,
+            ])
+
         for term, grp in fr.dropna(subset=['term']).groupby('term'):
             n_students = int(grp['student_id'].nunique())
             n_faculty = int(grp.loc[grp['is_real_instructor'], 'instructor'].nunique())
@@ -876,6 +937,9 @@ def run_pipeline(archive_root: str = "data_archive") -> dict:
         fp['class_start'] = to_date(fp['class_start'])
         fp['credit'] = pd.to_numeric(fp['credit'], errors='coerce')
         fp['term'] = fp['class_start'].map(_term_for_date)
+
+        for r in fp.dropna(subset=['class_start', 'credit']).itertuples(index=False):
+            _dr_ftpt_rows.append([r.class_start.strftime('%Y-%m-%d'), r.student_id, dround_or_none(r.credit, 2)])
 
         credits_by_student_term = (
             fp.dropna(subset=['term', 'credit']).groupby(['student_id', 'term'])['credit'].sum()
@@ -928,6 +992,17 @@ def run_pipeline(archive_root: str = "data_archive") -> dict:
         # cohort, not the term this particular class row belongs to.
         ea['class_start'] = to_date(ea['class_start'])
         ea['term'] = ea['class_start'].map(_term_for_date)
+
+        # Raw per-row records for the custom date-range filter: age computed
+        # as of the row's OWN Class Start Date (rather than a fixed term's
+        # official start) -- the natural generalization of "age as of the
+        # term's start" once terms are replaced by an arbitrary picked date.
+        for r in ea.dropna(subset=['class_start', 'dob']).itertuples(index=False):
+            age_years = (r.class_start - r.dob).days / 365.25
+            band = _age_band(age_years)
+            if band:
+                _dr_age_rows.append([r.class_start.strftime('%Y-%m-%d'), r.student_id, band])
+
         ea = ea.dropna(subset=['term']).drop_duplicates(['student_id', 'term'])
 
         for term, grp in ea.groupby('term'):
@@ -960,6 +1035,10 @@ def run_pipeline(archive_root: str = "data_archive") -> dict:
         et['class_start'] = to_date(et['class_start'])
         et['term'] = et['class_start'].map(_term_for_date)
         et['ethnicity'] = et['ethnicity'].fillna('Unspecified')
+
+        for r in et.dropna(subset=['class_start']).itertuples(index=False):
+            _dr_ethnicity_rows.append([r.class_start.strftime('%Y-%m-%d'), r.student_id, r.ethnicity])
+
         et = et.dropna(subset=['term']).drop_duplicates(['student_id', 'term'])
 
         for term, grp in et.groupby('term'):
@@ -1115,6 +1194,39 @@ def run_pipeline(archive_root: str = "data_archive") -> dict:
         "retention_by_hs_education": {
             k: {"denominator": v["denom"], "retained": v["num"], "rate": dround_or_none(v["rate"])}
             for k, v in retention_by_hs_education.items()
+        },
+        # True day-level data for the dashboard's From/To custom date-range
+        # filter (2026-11 batch), computed CLIENT-SIDE in JS from these raw/
+        # daily-aggregated records -- see dashboard_template.html's
+        # computeCustomRangeMetrics(). Deliberately does NOT include anything
+        # that compares two adjacent periods (Term-to-Term Retention,
+        # Retention by Program/Credit-Load/HS-Education, Ladder Rate,
+        # Absenteeism Hotspots by program-stage) -- those need two terms to
+        # compare, which a single picked date range doesn't have; the
+        # dashboard shows those as "Term view only" when a custom range is
+        # active instead of inventing a non-standard definition for them.
+        # Gender composition is also excluded: its source file carries no
+        # internal date at all (see _term_from_filename above), so it can
+        # only ever be shown per-term, never for an arbitrary date range.
+        "date_range_data": {
+            "bounds": {
+                "min": min(
+                    [d for d in [b["start"] for b in term_calendar.values()]], default=None
+                ).strftime('%Y-%m-%d') if term_calendar else None,
+                "max": max(
+                    [b["end"] for b in term_calendar.values()], default=None
+                ).strftime('%Y-%m-%d') if term_calendar else None,
+            },
+            "enrollment_spells": _dr_enrollment_spells,
+            "withdrawals": _dr_withdrawals,
+            "attendance_daily": _dr_attendance_daily,
+            "academic_rows": _dr_academic_rows,
+            "gpa_rows": _dr_gpa_rows,
+            "age_rows": _dr_age_rows,
+            "ethnicity_rows": _dr_ethnicity_rows,
+            "faculty_rows": _dr_faculty_rows,
+            "ftpt_rows": _dr_ftpt_rows,
+            "midterm_rows": _dr_midterm_rows,
         },
         "_archive_summary": {
             "enrollment_files": len(_archive_files(archive_root, 'enrollment')),

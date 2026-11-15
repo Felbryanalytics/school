@@ -3,7 +3,7 @@
 {
   "name": "Nursing College Dashboard Prototype",
   "schemaVersion": 1,
-  "description": "College of Nursing operations & student-success dashboard prototype — 7 pages (Overview, Enrollment, Academic/Attendance, Retention, Clinical/Licensure, Faculty/Ops, Demographics/Equity) with working filters (program, term, campus, delivery mode) and dark mode. Data is mock/seeded, meant to demo layout and interactions before wiring to the real data-collection system.",
+  "description": "College of Nursing operations & student-success dashboard — 7 pages (Overview, Enrollment, Academic/Attendance, Retention, Clinical/Licensure, Faculty/Ops, Demographics/Equity) with working filters (program, term, and a From/To calendar date-range picker for exact day-level filtering) and dark mode.",
   "mcpTools": [],
   "mcpServerNames": []
 }
@@ -220,6 +220,26 @@
   .filter-tag {
     font-size:11px; color:var(--text-muted); padding: 4px 0;
   }
+  .date-range-group {
+    display:flex; align-items:center; gap:5px;
+    background:var(--surface-1); border:1px solid var(--border);
+    border-radius:8px; padding:3px 6px;
+  }
+  .date-range-group.active { border-color:var(--series-1); }
+  .date-range-group .date-sep { font-size:11px; color:var(--text-muted); }
+  .date-input {
+    font-family:inherit; font-size:12px; color:var(--text-primary);
+    background:transparent; border:none; padding:4px 2px; cursor:pointer;
+  }
+  .date-input:focus { outline:none; }
+  .date-range-group .btn { padding:5px 10px; font-size:11.5px; }
+  .date-range-clear {
+    width:22px; height:22px; border-radius:50%; border:none;
+    background:transparent; color:var(--text-muted); cursor:pointer; font-size:13px;
+    display:none; align-items:center; justify-content:center;
+  }
+  .date-range-group.active .date-range-clear { display:flex; }
+  .date-range-group.active .date-range-clear:hover { color:var(--text-primary); background:var(--border); }
 
   .content { padding: 22px 26px 60px; }
   .page { display:none; }
@@ -483,8 +503,13 @@
       <div class="filters">
         <select class="filter-select" id="f-program"></select>
         <select class="filter-select" id="f-term"></select>
-        <select class="filter-select" id="f-campus"></select>
-        <select class="filter-select" id="f-delivery"></select>
+        <div class="date-range-group" id="dateRangeGroup" title="Filter by an exact date range instead of a term">
+          <input type="date" class="date-input" id="f-date-from">
+          <span class="date-sep">&#8594;</span>
+          <input type="date" class="date-input" id="f-date-to">
+          <button class="btn" id="applyDateRange">Apply</button>
+          <button class="date-range-clear" id="clearDateRange" title="Clear date range">&times;</button>
+        </div>
         <button class="btn" id="resetFilters">Reset</button>
         <button class="btn btn-icon" id="themeToggle" title="Toggle dark mode">&#9789;</button>
       </div>
@@ -507,10 +532,11 @@
 ========================================================================= */
 const PROGRAMS  = ['All Programs','BSN','AAS','PN'];
 const TERMS     = ['Fall 2026','Summer 2026','Spring 2026','Fall 2025','Summer 2025','Spring 2025','Fall 2024'];
-const CAMPUSES  = ['All Campuses','Main Campus','North Campus','Online'];
-const DELIVERY  = ['All Modes','On-Ground','Online','Hybrid'];
 
-const state = { program: 'All Programs', term: 'Fall 2026', campus: 'All Campuses', delivery: 'All Modes' };
+// customRange is either null (normal Term-based view) or {from,to} (both
+// 'YYYY-MM-DD' strings) once the viewer picks an exact date range -- see the
+// "CUSTOM DATE-RANGE FILTER" section further down for how it's computed from.
+const state = { program: 'All Programs', term: 'Fall 2026', customRange: null };
 
 /* =========================================================================
    REAL UPLOADED DATA -- always overwritten by the latest "Run Analysis" pass
@@ -4791,6 +4817,10 @@ function sumRealProgramValue(dict, keys){
 }
 // Real enrollment headcount for a given term, honoring the Program filter.
 function realEnrollment(term){
+  if (state.customRange){
+    const r = rangeEnrollment();
+    return { value: r.count, resolvedTerm: null, isFallback:false, isRange:true };
+  }
   const r = resolveRealTerm(term);
   return { value: sumRealProgramValue(REAL_DATA.enrollment_by_program_term[r.term], realProgramKeys()), resolvedTerm: r.term, isFallback: r.isFallback };
 }
@@ -4798,7 +4828,12 @@ function realEnrollment(term){
 // Falls back to the school-wide rate when the selected program's cohort is
 // too small in that transition to have its own computed rate (retention_by_program
 // only includes program/transition pairs with >=15 students on the "from" side).
+// NOT available for a custom date range -- retention inherently compares two
+// ADJACENT periods, which a single picked date range doesn't have.
 function realRetention(term){
+  if (state.customRange){
+    return { value:null, resolvedTerm:null, isFallback:false, programNarrowed:false, rangeUnsupported:true };
+  }
   const r = resolveRealTerm(term);
   const overall = REAL_DATA.retention.find(x=>x.to===r.term);
   const keys = realProgramKeys();
@@ -4811,11 +4846,19 @@ function realRetention(term){
   return { value: denom? retained/denom : overall.rate, resolvedTerm:r.term, isFallback:r.isFallback, programNarrowed:true };
 }
 function realWithdrawal(term){
+  if (state.customRange){
+    const r = rangeWithdrawal();
+    return { value:r.value, count:r.count, denom:r.denom, resolvedTerm:null, isFallback:false, isRange:true };
+  }
   const r = resolveRealTerm(term);
   const w = REAL_DATA.withdrawal_by_term[r.term];
   return { value: w?w.rate:null, count: w?w.count:null, denom: w?w.denominator:null, resolvedTerm:r.term, isFallback:r.isFallback };
 }
 function realAttendance(term){
+  if (state.customRange){
+    const r = rangeAttendance();
+    return { value:r.value, resolvedTerm:null, isFallback:false, isRange:true };
+  }
   const r = resolveRealTerm(term);
   const a = REAL_DATA.attendance_by_term[r.term];
   return { value: a?a.rate:null, resolvedTerm:r.term, isFallback:r.isFallback };
@@ -4823,9 +4866,122 @@ function realAttendance(term){
 // Real school-wide Faculty:Student Ratio for a given term (not program-
 // filtered -- the underlying extract doesn't carry a Program column).
 function realFacultyRatio(term){
+  if (state.customRange){
+    const r = rangeFacultyRatio();
+    return { value:r.value, students:r.students, faculty:r.faculty, resolvedTerm:null, isFallback:false, isRange:true };
+  }
   const r = resolveRealTerm(term);
   const f = REAL_DATA.faculty_ratio_by_term[r.term];
   return { value: f?f.ratio:null, students: f?f.students:null, faculty: f?f.faculty:null, resolvedTerm:r.term, isFallback:r.isFallback };
+}
+// ---- Custom date-range engine: see the "CUSTOM DATE-RANGE FILTER" section
+// below (near the filter-bar wiring) for the overall design rationale. Every
+// function here reads straight from REAL_DATA.date_range_data, which
+// pipeline.py populates alongside (not instead of) the normal per-term data.
+function fmtDateRange(r){
+  const fmt = s => new Date(s+'T00:00:00').toLocaleDateString('en-US', {month:'short', day:'numeric', year:'numeric'});
+  return r ? `${fmt(r.from)} – ${fmt(r.to)}` : '';
+}
+// resolvedTerm is null and isFallback is false for every range-mode result
+// above, so existing "isFallback ? realTermNote(...) : resolvedTerm" sub-label
+// expressions would show "null" -- call this instead wherever a sub-label
+// needs to describe "whichever period is currently active" generically.
+function periodLabel(r, fallbackExtra){
+  if (r.isRange) return fmtDateRange(state.customRange);
+  if (r.isFallback) return realTermNote(state.term, fallbackExtra);
+  return r.resolvedTerm;
+}
+function rangeEnrollment(opts={}){
+  const {from,to} = state.customRange;
+  const keys = opts.allPrograms ? null : realProgramKeys();
+  const spells = (REAL_DATA.date_range_data && REAL_DATA.date_range_data.enrollment_spells) || [];
+  const seen = new Set();
+  const byProgram = {};
+  spells.forEach(([sid, prog, start, end])=>{
+    if (!start || start > to) return;
+    if (end && end < from) return;
+    if (keys && !keys.includes(prog)) return;
+    if (!seen.has(sid)){ seen.add(sid); byProgram[prog] = (byProgram[prog]||0)+1; }
+  });
+  return { count: seen.size, byProgram };
+}
+function rangeWithdrawal(){
+  const {from,to} = state.customRange;
+  const denom = rangeEnrollment({allPrograms:true}).count; // school-wide, matching the term-based denominator
+  const rows = ((REAL_DATA.date_range_data && REAL_DATA.date_range_data.withdrawals) || []).filter(([d])=> d>=from && d<=to);
+  const count = rows.length;
+  return { value: denom? count/denom : null, count, denom };
+}
+function rangeWdReasons(){
+  const {from,to} = state.customRange;
+  const rows = ((REAL_DATA.date_range_data && REAL_DATA.date_range_data.withdrawals) || []).filter(([d])=> d>=from && d<=to);
+  const dict = {};
+  rows.forEach(([,reason])=>{ dict[reason] = (dict[reason]||0)+1; });
+  return dict;
+}
+function rangeAttendance(){
+  const {from,to} = state.customRange;
+  let present=0, total=0;
+  ((REAL_DATA.date_range_data && REAL_DATA.date_range_data.attendance_daily) || []).forEach(([d,p,tt])=>{
+    if (d>=from && d<=to){ present+=p; total+=tt; }
+  });
+  return { value: total? present/total : null };
+}
+function rangeFacultyRatio(){
+  const {from,to} = state.customRange;
+  const rows = ((REAL_DATA.date_range_data && REAL_DATA.date_range_data.faculty_rows) || []).filter(([d])=> d>=from && d<=to);
+  const students = new Set(rows.map(r=>r[1])).size;
+  const faculty = new Set(rows.filter(r=>r[2]).map(r=>r[2])).size;
+  return { value: faculty? students/faculty : null, students, faculty };
+}
+function rangeCoursePassFail(){
+  const {from,to} = state.customRange;
+  const rows = ((REAL_DATA.date_range_data && REAL_DATA.date_range_data.academic_rows) || []).filter(([d])=> d>=from && d<=to);
+  const graded_n = rows.length;
+  const passes = rows.filter(r=>r[1]==='Pass').length;
+  const byCourse = {};
+  rows.forEach(([d,outcome,course_no,course_title])=>{
+    byCourse[course_no] = byCourse[course_no] || {course_no, course_title, n:0, passes:0};
+    byCourse[course_no].n++;
+    if (outcome==='Pass') byCourse[course_no].passes++;
+  });
+  const by_course = Object.values(byCourse).map(c=>({...c, pass_rate: c.passes/c.n, fail_rate: 1-(c.passes/c.n)}));
+  const eligible = by_course.filter(c=>c.n>=MIN_N_FOR_HIGHEST_FAILURE);
+  const sorted = (eligible.length?eligible:by_course).slice().sort((a,b)=>b.fail_rate-a.fail_rate);
+  return {
+    overall_pass_rate: graded_n? passes/graded_n : null,
+    graded_n, by_course,
+    highest_failure_course: sorted[0] || null,
+  };
+}
+const MIN_N_FOR_HIGHEST_FAILURE = 15; // mirrors pipeline.py's MIN_N_FOR_HIGHEST_FAILURE
+function rangeMidtermWithdrawals(){
+  const {from,to} = state.customRange;
+  const rows = ((REAL_DATA.date_range_data && REAL_DATA.date_range_data.midterm_rows) || []).filter(([d])=> d>=from && d<=to);
+  const before = rows.filter(r=>r[1]==='before').length;
+  const after = rows.filter(r=>r[1]==='after').length;
+  const total = before+after;
+  return { before_midterm: before, after_midterm: after, total, rate_before_midterm: total? before/total : null };
+}
+function rangeAgeComposition(){
+  const {from,to} = state.customRange;
+  const seen = new Map();
+  ((REAL_DATA.date_range_data && REAL_DATA.date_range_data.age_rows) || []).forEach(([d,sid,band])=>{
+    if (d>=from && d<=to && !seen.has(sid)) seen.set(sid, band);
+  });
+  const dict = {};
+  seen.forEach(band=>{ dict[band] = (dict[band]||0)+1; });
+  return dict;
+}
+function rangeEthnicityComposition(){
+  const {from,to} = state.customRange;
+  const seen = new Map();
+  ((REAL_DATA.date_range_data && REAL_DATA.date_range_data.ethnicity_rows) || []).forEach(([d,sid,eth])=>{
+    if (d>=from && d<=to && !seen.has(sid)) seen.set(sid, eth);
+  });
+  const dict = {};
+  seen.forEach(eth=>{ dict[eth] = (dict[eth]||0)+1; });
+  return dict;
 }
 // Full 6-term real series, for trend charts (these always show the whole
 // uploaded history rather than a filter-dependent window -- there simply
@@ -4852,15 +5008,71 @@ function fillSelect(id, opts, key){
   el.addEventListener('change', e=>{ state[key]=e.target.value; renderPage(currentPage); });
 }
 fillSelect('f-program', PROGRAMS, 'program');
-fillSelect('f-term', TERMS, 'term');
-fillSelect('f-campus', CAMPUSES, 'campus');
-fillSelect('f-delivery', DELIVERY, 'delivery');
+// f-term is wired by hand (not fillSelect) so picking a Term explicitly
+// exits custom-range mode -- Term and a custom date range are two different
+// ways to pick "when", and the one the viewer touches most recently wins.
+(function(){
+  const el = document.getElementById('f-term');
+  el.innerHTML = TERMS.map(o=>`<option value="${o}">${o}</option>`).join('');
+  el.value = state.term;
+  el.addEventListener('change', e=>{
+    state.term = e.target.value;
+    state.customRange = null;
+    updateDateRangeGroupUI();
+    renderPage(currentPage);
+  });
+})();
+
+/* =========================================================================
+   CUSTOM DATE-RANGE FILTER ("From" / "To" calendar pickers)
+   Replaces the old Campus/Delivery-Mode filters, which never affected any
+   real-data metric anyway (the uploaded data doesn't vary meaningfully along
+   those dimensions). Picking an exact From/To date range, rather than a
+   whole Term, is computed CLIENT-SIDE straight from the row-level/daily
+   records REAL_DATA.date_range_data carries (see pipeline.py's "date_range_data"
+   section) -- the same approach the rest of this page already uses, so a
+   custom range works identically in the live Streamlit app and the
+   standalone claude.ai Artifact (neither needs a server round-trip).
+
+   Deliberately NOT every metric supports this: anything that compares TWO
+   adjacent periods (Term-to-Term Retention, Retention by Program/Credit-Load/
+   HS-Education, PN->AAS->BSN Ladder Rate, Absenteeism Hotspots by program-
+   stage) has no equivalent for a single arbitrary date range, so those stay
+   Term-only and say so plainly rather than showing a misleading number.
+   Gender composition is also Term-only -- its source file carries no actual
+   date column (see _term_from_filename in pipeline.py), so it can only ever
+   be read per-term.
+========================================================================= */
+(function(){
+  const bounds = (REAL_DATA.date_range_data && REAL_DATA.date_range_data.bounds) || {};
+  const fromEl = document.getElementById('f-date-from');
+  const toEl = document.getElementById('f-date-to');
+  if (bounds.min){ fromEl.min = bounds.min; toEl.min = bounds.min; }
+  if (bounds.max){ fromEl.max = bounds.max; toEl.max = bounds.max; fromEl.value = fromEl.value || bounds.min; toEl.value = toEl.value || bounds.max; }
+})();
+function updateDateRangeGroupUI(){
+  const group = document.getElementById('dateRangeGroup');
+  group.classList.toggle('active', !!state.customRange);
+}
+document.getElementById('applyDateRange').addEventListener('click', ()=>{
+  const from = document.getElementById('f-date-from').value;
+  const to = document.getElementById('f-date-to').value;
+  if (!from || !to){ alert('Pick both a From and a To date.'); return; }
+  if (from > to){ alert('The From date must be before the To date.'); return; }
+  state.customRange = { from, to };
+  updateDateRangeGroupUI();
+  renderPage(currentPage);
+});
+document.getElementById('clearDateRange').addEventListener('click', ()=>{
+  state.customRange = null;
+  updateDateRangeGroupUI();
+  renderPage(currentPage);
+});
 document.getElementById('resetFilters').addEventListener('click', ()=>{
-  state.program='All Programs'; state.term='Fall 2026'; state.campus='All Campuses'; state.delivery='All Modes';
+  state.program='All Programs'; state.term='Fall 2026'; state.customRange=null;
   document.getElementById('f-program').value=state.program;
   document.getElementById('f-term').value=state.term;
-  document.getElementById('f-campus').value=state.campus;
-  document.getElementById('f-delivery').value=state.delivery;
+  updateDateRangeGroupUI();
   renderPage(currentPage);
 });
 document.getElementById('themeToggle').addEventListener('click', ()=>{
@@ -4875,14 +5087,13 @@ document.getElementById('themeToggle').addEventListener('click', ()=>{
 ========================================================================= */
 function hashStr(s){ let h=2166136261; for(let i=0;i<s.length;i++){ h^=s.charCodeAt(i); h=Math.imul(h,16777619);} return h>>>0; }
 function mulberry32(a){ return function(){ a|=0; a=a+0x6D2B79F5|0; let t=Math.imul(a^a>>>15,1|a); t=t+Math.imul(t^t>>>7,61|t)^t; return ((t^t>>>14)>>>0)/4294967296; }; }
-function filterKey(extra){ return `${state.program}|${state.term}|${state.campus}|${state.delivery}|${extra||''}`; }
+function filterKey(extra){ return `${state.program}|${state.term}|${extra||''}`; }
 function seeded(key, extra){ return mulberry32(hashStr(key+'::'+filterKey(extra)))(); }
 function jitter(key, spread, extra){ return (seeded(key, extra)-0.5)*spread; }
 
-function metric(key, {base=0.8, spread=0.06, programAdj={}, deliveryAdj={}, min=0, max=1, extra}={}){
+function metric(key, {base=0.8, spread=0.06, programAdj={}, min=0, max=1, extra}={}){
   let v = base;
   if (state.program!=='All Programs' && programAdj[state.program]!==undefined) v += programAdj[state.program];
-  if (state.delivery!=='All Modes' && deliveryAdj[state.delivery]!==undefined) v += deliveryAdj[state.delivery];
   v += jitter(key, spread, extra);
   return Math.max(min, Math.min(max, v));
 }
@@ -5032,10 +5243,11 @@ function pageOverview(){
   const nclex = metric('nclex', {base:.87, spread:.03, programAdj:{PN:.05,AAS:-.02}});
   const holds = Math.round(metric('holds', {base:.55, spread:.08, min:.1,max:1})*140);
 
-  const enrollSub = rEnroll.isFallback ? realTermNote(state.term) : `Active headcount, ${rEnroll.resolvedTerm}`;
-  const retSub = (rRet.isFallback?realTermNote(state.term)+' — ':'') + (rRet.programNarrowed? state.program+' only' : rRet.insufficientProgramData? 'School-wide (insufficient '+state.program+' sample)':'All programs');
-  const wdSub = (rWd.isFallback?realTermNote(state.term)+' — ':'') + (state.program!=='All Programs' ? 'School-wide (not yet broken out by program)' : 'Higher is worse');
-  const attSub = (rAtt.isFallback?realTermNote(state.term)+' — ':'') + (state.program!=='All Programs' ? 'All courses, school-wide' : 'All courses');
+  const enrollSub = rEnroll.isRange ? `Active headcount, ${fmtDateRange(state.customRange)}` : (rEnroll.isFallback ? realTermNote(state.term) : `Active headcount, ${rEnroll.resolvedTerm}`);
+  const retSub = rRet.rangeUnsupported ? 'Not available for a custom date range — pick a Term to see retention' :
+    ((rRet.isFallback?realTermNote(state.term)+' — ':'') + (rRet.programNarrowed? state.program+' only' : rRet.insufficientProgramData? 'School-wide (insufficient '+state.program+' sample)':'All programs'));
+  const wdSub = (rWd.isRange ? '' : (rWd.isFallback?realTermNote(state.term)+' — ':'')) + (state.program!=='All Programs' ? 'School-wide (not yet broken out by program)' : 'Higher is worse');
+  const attSub = (rAtt.isRange ? '' : (rAtt.isFallback?realTermNote(state.term)+' — ':'')) + (state.program!=='All Programs' ? 'All courses, school-wide' : 'All courses');
 
   const html = `
   <div class="grid grid-6">
@@ -5062,11 +5274,11 @@ function pageOverview(){
       <div class="alert-list">${overviewAlerts()}</div>
     </div>
     <div class="card">
-      <div class="card-title" style="margin-bottom:10px;">${statusDot('real')}Program mix — ${resolveRealTerm(state.term).term}</div>
+      <div class="card-title" style="margin-bottom:10px;">${statusDot('real')}Program mix — ${state.customRange ? fmtDateRange(state.customRange) : resolveRealTerm(state.term).term}</div>
       <div class="chart-wrap short"><canvas id="ovProgramMix"></canvas></div>
     </div>
   </div>
-  <div class="footnote">Green-dot metrics are computed from uploaded institutional data (see Documentation); amber-dot metrics are still demo/mock, pending data that can answer them. Campus and Delivery-Mode filters do not yet affect real-data metrics — the uploaded data doesn't vary meaningfully along those dimensions yet.</div>
+  <div class="footnote">Green-dot metrics are computed from uploaded institutional data (see Documentation); amber-dot metrics are still demo/mock, pending data that can answer them.</div>
   `;
   document.getElementById('pageContent').innerHTML = html;
 
@@ -5091,14 +5303,26 @@ function pageOverview(){
     options: baseChartOptions(true)
   });
 
-  const mixTerm = resolveRealTerm(state.term).term;
-  const mixDict = REAL_DATA.enrollment_by_program_term[mixTerm];
+  let mixValues;
+  if (state.customRange){
+    const byProgram = rangeEnrollment({allPrograms:true}).byProgram;
+    mixValues = [
+      sumRealProgramValue(byProgram, REAL_PROGRAM_MAP.BSN),
+      sumRealProgramValue(byProgram, REAL_PROGRAM_MAP.AAS),
+      sumRealProgramValue(byProgram, REAL_PROGRAM_MAP.PN),
+    ];
+  } else {
+    const mixTerm = resolveRealTerm(state.term).term;
+    const mixDict = REAL_DATA.enrollment_by_program_term[mixTerm];
+    mixValues = [
+      sumRealProgramValue(mixDict, REAL_PROGRAM_MAP.BSN),
+      sumRealProgramValue(mixDict, REAL_PROGRAM_MAP.AAS),
+      sumRealProgramValue(mixDict, REAL_PROGRAM_MAP.PN),
+    ];
+  }
   mkChart('ovProgramMix', { type:'bar',
-    data:{ labels:['BSN','AAS','PN'], datasets:[{ data:[
-        sumRealProgramValue(mixDict, REAL_PROGRAM_MAP.BSN),
-        sumRealProgramValue(mixDict, REAL_PROGRAM_MAP.AAS),
-        sumRealProgramValue(mixDict, REAL_PROGRAM_MAP.PN)
-      ], backgroundColor:[t.s1,t.s2,t.s3], borderRadius:4, maxBarThickness:46 }] },
+    data:{ labels:['BSN','AAS','PN'], datasets:[{ data: mixValues,
+        backgroundColor:[t.s1,t.s2,t.s3], borderRadius:4, maxBarThickness:46 }] },
     options: { ...baseChartOptions(false), plugins:{...baseChartOptions(false).plugins, legend:{display:false}} }
   });
 }
@@ -5261,22 +5485,24 @@ function fillRateTable(){
 ========================================================================= */
 function pageAcademic(){
   const t = tokens();
-  const avgPass = REAL_DATA.course_pass_fail.overall_pass_rate;
-  const worst = REAL_DATA.course_pass_fail.highest_failure_course;
+  const cpf = state.customRange ? rangeCoursePassFail() : REAL_DATA.course_pass_fail;
+  const avgPass = cpf.overall_pass_rate;
+  const worst = cpf.highest_failure_course;
   const rAtt = realAttendance(state.term);
   const atRisk = Math.round(metric('atrisk',{base:.5,spread:.1,min:.1,max:1})*40)+8;
+  const passPeriod = state.customRange ? fmtDateRange(state.customRange) : 'all uploaded terms';
 
   const html = `
   <div class="grid grid-4">
-    ${statTile('Avg. Course Pass Rate', pct(avgPass), null, null, `All uploaded terms (n=${REAL_DATA.course_pass_fail.graded_n} graded)`, null, 'real')}
-    ${statTile('Highest Failure Rate', pct(worst.fail_rate), null, null, worst.course_title+' ('+worst.course_no+', n='+worst.n+')', null, 'real')}
-    ${statTile('Avg. Attendance Rate', rAtt.value!=null?pct(rAtt.value):'—', null, null, (rAtt.isFallback?realTermNote(state.term):('All courses, '+rAtt.resolvedTerm)), null, 'real')}
+    ${statTile('Avg. Course Pass Rate', avgPass!=null?pct(avgPass):'—', null, null, `${passPeriod[0].toUpperCase()+passPeriod.slice(1)} (n=${cpf.graded_n} graded)`, null, 'real')}
+    ${statTile('Highest Failure Rate', worst?pct(worst.fail_rate):'—', null, null, worst?(worst.course_title+' ('+worst.course_no+', n='+worst.n+')'):'No graded coursework in this date range', null, 'real')}
+    ${statTile('Avg. Attendance Rate', rAtt.value!=null?pct(rAtt.value):'—', null, null, (rAtt.isRange?('All courses, '+fmtDateRange(state.customRange)):rAtt.isFallback?realTermNote(state.term):('All courses, '+rAtt.resolvedTerm)), null, 'real')}
     ${statTile('At-Risk Students', atRisk, null, null, 'Composite score above threshold', null, 'pending')}
   </div>
 
   <div class="section-title">Where students are struggling</div>
   <div class="grid grid-2">
-    ${chartCard({id:'acPassFail', title:'Course Pass Rate — ranked', sub:'Lowest pass rate first, courses with 15+ graded attempts, all uploaded terms', height:'chart-wrap tall',
+    ${chartCard({id:'acPassFail', title:'Course Pass Rate — ranked', sub:`Lowest pass rate first, courses with 15+ graded attempts, ${passPeriod}`, height:'chart-wrap tall',
       tableHeaders:['Course','n','Pass Rate'], tableRows: realPassRateTable(), status:'real'})}
     ${chartCard({id:'acGpaTrend', title:'GPA Trend by Entry Cohort', sub:'Term average GPA proxy (4.0 scale: A=4,B=3,C=2,F=0), cells with 3+ grades only', height:'chart-wrap tall',
       tableHeaders:['Term', ...REAL_DATA.term_order.filter(t=>gpaCohorts().includes(t)).map(c=>c+' cohort')], tableRows: realGpaTable(), status:'real'})}
@@ -5319,7 +5545,8 @@ function pageAcademic(){
 }
 const MIN_N_COURSE_CHART = 15;
 function realWorstCourses(){
-  return REAL_DATA.course_pass_fail.by_course.filter(c=>c.n>=MIN_N_COURSE_CHART).sort((a,b)=>b.fail_rate-a.fail_rate).slice(0,15);
+  const byCourse = state.customRange ? rangeCoursePassFail().by_course : REAL_DATA.course_pass_fail.by_course;
+  return byCourse.filter(c=>c.n>=MIN_N_COURSE_CHART).sort((a,b)=>b.fail_rate-a.fail_rate).slice(0,15);
 }
 function realPassRateTable(){
   return realWorstCourses().map(c=>[c.course_no+' — '+c.course_title, c.n, pct(c.pass_rate)]);
@@ -5375,33 +5602,36 @@ function pageRetention(){
   const t = tokens();
   const rRet = realRetention(state.term);
   const rWd = realWithdrawal(state.term);
-  const mw = REAL_DATA.midterm_withdrawals;
-  const lr = REAL_DATA.ladder_rate;
+  const mw = state.customRange ? rangeMidtermWithdrawals() : REAL_DATA.midterm_withdrawals;
+  const lr = REAL_DATA.ladder_rate; // lifetime metric -- never term- or range-scoped, see Documentation
+  const termOnlyNote = state.customRange ? ' (not affected by a custom date range -- always shows the full term-by-term history)' : '';
 
-  const retSub = (rRet.isFallback?realTermNote(state.term)+' — ':'') + (rRet.programNarrowed? state.program+' only' : rRet.insufficientProgramData? 'School-wide (insufficient '+state.program+' sample)':'All programs');
-  const wdSub = (rWd.isFallback?realTermNote(state.term):rWd.resolvedTerm) + (state.program!=='All Programs'?' (school-wide)':'');
+  const retSub = rRet.rangeUnsupported ? 'Not available for a custom date range — pick a Term to see retention' :
+    ((rRet.isFallback?realTermNote(state.term)+' — ':'') + (rRet.programNarrowed? state.program+' only' : rRet.insufficientProgramData? 'School-wide (insufficient '+state.program+' sample)':'All programs'));
+  const wdSub = (rWd.isRange ? fmtDateRange(state.customRange) : (rWd.isFallback?realTermNote(state.term):rWd.resolvedTerm)) + (state.program!=='All Programs'?' (school-wide)':'');
+  const mwPeriod = state.customRange ? fmtDateRange(state.customRange) : 'All uploaded terms';
 
   const html = `
   <div class="grid grid-4">
     ${statTile('Retention Rate', rRet.value!=null?pct(rRet.value):'—', null, null, retSub, null, 'real')}
     ${statTile('Withdrawal Rate', rWd.value!=null?pct(rWd.value):'—', null, null, wdSub, null, 'real')}
-    ${statTile('Withdrawals Before Midterm', mw?pct(mw.rate_before_midterm):'—', null, null, mw?('All uploaded terms, n='+mw.total+' course withdrawals'):'No data', null, 'real')}
+    ${statTile('Withdrawals Before Midterm', mw&&mw.rate_before_midterm!=null?pct(mw.rate_before_midterm):'—', null, null, mw&&mw.total?(mwPeriod+', n='+mw.total+' course withdrawals'):'No course withdrawals in this window', null, 'real')}
     ${statTile('PN→AAS→BSN Ladder Rate', lr?pct(lr.rate):'—', null, null, lr?('n='+lr.pn_origin_n+' PN-origin students'):'No data', null, 'real')}
   </div>
 
   <div class="section-title">Persistence over time</div>
   <div class="grid grid-2">
-    ${chartCard({id:'retTrend', title:'Retention Rate by Program', sub:'All uploaded term-pairs, class-enrollment-based (' + realRetByProgramPrograms().join(', ') + ' shown; other programs too small to trend reliably)', height:'chart-wrap tall',
+    ${chartCard({id:'retTrend', title:'Retention Rate by Program', sub:'All uploaded term-pairs, class-enrollment-based (' + realRetByProgramPrograms().join(', ') + ' shown; other programs too small to trend reliably)'+termOnlyNote, height:'chart-wrap tall',
       tableHeaders:['Transition', ...realRetByProgramPrograms()], tableRows: realRetByProgramTable(), status:'real'})}
-    ${chartCard({id:'retTiming', title:'Withdrawals Before vs. After Midterm', sub:'Course-withdrawal events by term (W = before, WP/WF = after)', height:'chart-wrap tall',
+    ${chartCard({id:'retTiming', title:'Withdrawals Before vs. After Midterm', sub:'Course-withdrawal events by term (W = before, WP/WF = after)'+termOnlyNote, height:'chart-wrap tall',
       tableHeaders:['Term','Before midterm','After midterm'], tableRows: wdTimingTable(), status:'real'})}
   </div>
 
   <div class="section-title">Root causes &amp; pipeline</div>
   <div class="grid grid-2">
-    ${chartCard({id:'retReasons', title:'Withdrawal Reason Breakdown', sub:(rWd.isFallback?realTermNote(state.term):rWd.resolvedTerm)+' — all programs, pooled', status:'real',
+    ${chartCard({id:'retReasons', title:'Withdrawal Reason Breakdown', sub:(rWd.isRange?fmtDateRange(state.customRange):(rWd.isFallback?realTermNote(state.term):rWd.resolvedTerm))+' — all programs, pooled', status:'real',
       tableHeaders:['Reason','Count'], tableRows: realWdReasonTable()})}
-    ${chartCard({id:'retLadder', title:'PN → AAS → BSN Ladder Progression', sub:'Of students whose first program registration was Practical Nursing', status:'real',
+    ${chartCard({id:'retLadder', title:'PN → AAS → BSN Ladder Progression', sub:'Of students whose first program registration was Practical Nursing'+termOnlyNote, status:'real',
       tableHeaders:['Outcome','Students'], tableRows: ladderTable()})}
   </div>
   `;
@@ -5415,7 +5645,7 @@ function pageRetention(){
       borderColor: progColors[i % progColors.length], tension:.3, borderWidth:2, pointRadius:2, spanGaps:true,
     })) }, options: baseChartOptions(true) });
 
-  const mwByTerm = (mw && mw.by_term) || {};
+  const mwByTerm = (REAL_DATA.midterm_withdrawals && REAL_DATA.midterm_withdrawals.by_term) || {};
   const mwBefore = REAL_DATA.term_order.map(term=> mwByTerm[term] ? mwByTerm[term].before_midterm : 0);
   const mwAfter = REAL_DATA.term_order.map(term=> mwByTerm[term] ? mwByTerm[term].after_midterm : 0);
   mkChart('retTiming', { type:'bar', data:{ labels:REAL_DATA.term_order, datasets:[
@@ -5423,8 +5653,7 @@ function pageRetention(){
       {label:'After midterm', data:mwAfter, backgroundColor:t.warn, borderRadius:4, maxBarThickness:48},
     ]}, options:{ ...baseChartOptions(true), scales:{...baseChartOptions(true).scales, x:{...baseChartOptions(true).scales.x, stacked:true}, y:{...baseChartOptions(true).scales.y, stacked:true}} } });
 
-  const reasonTerm = resolveRealTerm(state.term).term;
-  const reasonDict = REAL_DATA.withdrawal_reasons_by_term[reasonTerm] || {};
+  const reasonDict = state.customRange ? rangeWdReasons() : (REAL_DATA.withdrawal_reasons_by_term[resolveRealTerm(state.term).term] || {});
   const reasonEntries = Object.entries(reasonDict).sort((a,b)=>b[1]-a[1]);
   mkChart('retReasons', { type:'bar', data:{ labels:reasonEntries.map(([r])=>r), datasets:[{ data:reasonEntries.map(([,v])=>v), backgroundColor:t.s7, borderRadius:4 }] },
     options:{ ...baseChartOptions(false), indexAxis:'y', plugins:{...baseChartOptions(false).plugins, legend:{display:false}} } });
@@ -5665,11 +5894,12 @@ function pageEquity(){
   // Flags (childcare/transportation) remain pending -- no such field has
   // been uploaded in any batch.
   const demoTerm = resolveRealTerm(state.term);
-  const demoSub = demoTerm.isFallback ? realTermNote(state.term) : demoTerm.term;
+  const demoSub = state.customRange ? fmtDateRange(state.customRange) : (demoTerm.isFallback ? realTermNote(state.term) : demoTerm.term);
+  const genderSub = state.customRange ? demoTerm.term + ' — term view only (no date field on gender in the source data)' : demoSub;
   const ageBandOrder = ['Under 20','20-24','25-29','30-34','35-39','40+'];
-  const ageDict = REAL_DATA.enrollment_by_age_band_term[demoTerm.term] || {};
+  const ageDict = state.customRange ? rangeAgeComposition() : (REAL_DATA.enrollment_by_age_band_term[demoTerm.term] || {});
   const ageLabels = ageBandOrder.filter(k=>ageDict[k]!=null);
-  const ethDict = REAL_DATA.enrollment_by_ethnicity_term[demoTerm.term] || {};
+  const ethDict = state.customRange ? rangeEthnicityComposition() : (REAL_DATA.enrollment_by_ethnicity_term[demoTerm.term] || {});
   const ethEntries = Object.entries(ethDict).sort((a,b)=>b[1]-a[1]);
   const genDict = REAL_DATA.enrollment_by_gender_term[demoTerm.term] || {};
   const genEntries = Object.entries(genDict).sort((a,b)=>b[1]-a[1]);
@@ -5689,7 +5919,7 @@ function pageEquity(){
       tableHeaders:['Age Band','Share'], tableRows: ageTable()})}
     ${chartCard({id:'eqEthnicity', title:'Enrollment Composition by Ethnicity', sub:demoSub, status:'real',
       tableHeaders:['Ethnicity','Share'], tableRows: ethnicityTable()})}
-    ${chartCard({id:'eqGender', title:'Enrollment Composition by Gender', sub:demoSub, status:'real',
+    ${chartCard({id:'eqGender', title:'Enrollment Composition by Gender', sub:genderSub, status:'real',
       tableHeaders:['Gender','Share'], tableRows: genderTable()})}
     ${chartCard({id:'eqBarriers', title:'Barrier Flags Among Withdrawn Students', sub:'Transportation &amp; childcare needs, '+state.term, status:'pending',
       tableHeaders:['Barrier','Share of Withdrawals'], tableRows: barrierTable()})}
@@ -5733,15 +5963,13 @@ function equityCompareCard(p,i){
   </div>`;
 }
 function ageTable(){
-  const r = resolveRealTerm(state.term);
-  const dict = REAL_DATA.enrollment_by_age_band_term[r.term] || {};
+  const dict = state.customRange ? rangeAgeComposition() : (REAL_DATA.enrollment_by_age_band_term[resolveRealTerm(state.term).term] || {});
   const order = ['Under 20','20-24','25-29','30-34','35-39','40+'].filter(k=>dict[k]!=null);
   const total = order.reduce((a,k)=>a+dict[k],0);
   return order.map(k=>[k, total?pct(dict[k]/total,0):'—']);
 }
 function ethnicityTable(){
-  const r = resolveRealTerm(state.term);
-  const dict = REAL_DATA.enrollment_by_ethnicity_term[r.term] || {};
+  const dict = state.customRange ? rangeEthnicityComposition() : (REAL_DATA.enrollment_by_ethnicity_term[resolveRealTerm(state.term).term] || {});
   const entries = Object.entries(dict).sort((a,b)=>b[1]-a[1]);
   const total = entries.reduce((a,e)=>a+e[1],0);
   return entries.map(([k,v])=>[k, total?pct(v/total,0):'—']);
